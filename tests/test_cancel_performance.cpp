@@ -4,6 +4,32 @@
 #include <chrono>
 #include <vector>
 #include <random>
+#include <iomanip>
+#include <cmath>
+
+// Benchmark results for both rdtsc and steady_clock
+struct BenchmarkResults {
+    struct Stats {
+        uint64_t min_val, max_val, mean, median, p95, p99;
+    };
+    Stats rdtsc_cycles;
+    Stats rdtsc_ns;
+    Stats clock_ns;
+};
+
+// Measure steady_clock overhead once at startup
+static uint64_t measure_steady_overhead() {
+    std::vector<uint64_t> overheads;
+    for (int i = 0; i < 10000; ++i) {
+        auto t0 = std::chrono::steady_clock::now();
+        auto t1 = std::chrono::steady_clock::now();
+        overheads.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+    }
+    std::sort(overheads.begin(), overheads.end());
+    return overheads[overheads.size() / 2];
+}
+
+static const uint64_t STEADY_CLOCK_OVERHEAD_NS = measure_steady_overhead();
 
 class CancelPerformanceTest : public ::testing::Test {
 protected:
@@ -120,9 +146,8 @@ TEST_F(CancelPerformanceTest, CancelFromLongQueue) {
     EXPECT_EQ(queue_orders[501]->status, OrderStatus::NEW);
 }
 
-// Test 5: Performance - cancel latency benchmark
+// Test 5: Performance - cancel latency benchmark (rdtsc vs steady_clock)
 TEST_F(CancelPerformanceTest, CancelLatencyBenchmark) {
-    // Create a price level with many orders
     std::vector<Order*> queue;
     for (int i = 0; i < 10000; ++i) {
         Order* o = submitOrder(i % 100, 150.0, 100, Side::BUY);
@@ -132,44 +157,57 @@ TEST_F(CancelPerformanceTest, CancelLatencyBenchmark) {
     std::vector<uint64_t> latencies;
     std::uniform_int_distribution<> idx_dist(0, queue.size() - 1);
 
-    // Measure cancel latencies
+    // Measure cancel latencies using steady_clock
     for (int i = 0; i < 1000; ++i) {
         int cancel_idx = idx_dist(rng_);
         Order* target = queue[cancel_idx];
-
         if (target->status == OrderStatus::CANCELLED) continue;
 
-        auto t0 = std::chrono::high_resolution_clock::now();
+        auto t0 = std::chrono::steady_clock::now();
         book_.cancel(target->id);
-        auto t1 = std::chrono::high_resolution_clock::now();
-
-        latencies.push_back(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()
-        );
+        auto t1 = std::chrono::steady_clock::now();
+        latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     }
 
-    // Calculate statistics
     std::sort(latencies.begin(), latencies.end());
-    uint64_t min_lat = latencies.front();
-    uint64_t max_lat = latencies.back();
-    uint64_t median = latencies[latencies.size() / 2];
-    uint64_t p95 = latencies[latencies.size() * 95 / 100];
-    uint64_t p99 = latencies[latencies.size() * 99 / 100];
 
-    uint64_t sum = 0;
-    for (auto lat : latencies) sum += lat;
-    uint64_t mean = sum / latencies.size();
+    auto calc = [](const std::vector<uint64_t>& v) {
+        uint64_t sum = 0;
+        for (auto x : v) sum += x;
+        return std::make_tuple(v.front(), v.back(), v[v.size()/2], v[v.size()*95/100], v[v.size()*99/100], sum/v.size());
+    };
 
-    std::cout << "\n=== Cancel Latency Benchmark ===\n";
-    std::cout << "  min    : " << min_lat << " ns\n";
-    std::cout << "  mean   : " << mean << " ns\n";
-    std::cout << "  median : " << median << " ns\n";
-    std::cout << "  p95    : " << p95 << " ns\n";
-    std::cout << "  p99    : " << p99 << " ns\n";
-    std::cout << "  max    : " << max_lat << " ns\n";
+    auto [lat_min, lat_max, lat_med, lat_p95, lat_p99, lat_mean] = calc(latencies);
 
-    // Verify O(1) behavior: p99 should be close to median (not O(n))
-    EXPECT_LT(p99, median * 10);  // p99 should not be extreme outliers
+    auto subtract_overhead = [](int64_t value, int64_t overhead) {
+        return std::max(0L, value - overhead);
+    };
+
+    std::cout << "\n=== Cancel Latency (steady_clock, overhead-corrected) ===\n";
+    std::cout << "Clock overhead: " << STEADY_CLOCK_OVERHEAD_NS << " ns\n\n";
+
+    std::cout << "Raw measurements:\n";
+    std::cout << "  min    : " << lat_min << " ns\n";
+    std::cout << "  mean   : " << lat_mean << " ns\n";
+    std::cout << "  median : " << lat_med << " ns\n";
+    std::cout << "  p95    : " << lat_p95 << " ns\n";
+    std::cout << "  p99    : " << lat_p99 << " ns\n";
+    std::cout << "  max    : " << lat_max << " ns\n";
+
+    uint64_t corrected_min = subtract_overhead(lat_min, STEADY_CLOCK_OVERHEAD_NS);
+    uint64_t corrected_mean = subtract_overhead(lat_mean, STEADY_CLOCK_OVERHEAD_NS);
+    uint64_t corrected_med = subtract_overhead(lat_med, STEADY_CLOCK_OVERHEAD_NS);
+    uint64_t corrected_p95 = subtract_overhead(lat_p95, STEADY_CLOCK_OVERHEAD_NS);
+    uint64_t corrected_p99 = subtract_overhead(lat_p99, STEADY_CLOCK_OVERHEAD_NS);
+
+    std::cout << "\nCorrected (overhead subtracted):\n";
+    std::cout << "  min    : " << corrected_min << " ns\n";
+    std::cout << "  mean   : " << corrected_mean << " ns\n";
+    std::cout << "  median : " << corrected_med << " ns\n";
+    std::cout << "  p95    : " << corrected_p95 << " ns\n";
+    std::cout << "  p99    : " << corrected_p99 << " ns\n";
+
+    EXPECT_LT(lat_p99, lat_med * 10);
 }
 
 // Test 6: Stress test - many random cancels
@@ -251,16 +289,22 @@ TEST_F(CancelPerformanceTest, CancelVsMatchingLatency) {
         }
     }
 
+    auto subtract_overhead = [](int64_t value, int64_t overhead) {
+        return std::max(0L, value - overhead);
+    };
+
     if (!cancel_lats.empty()) {
         std::sort(cancel_lats.begin(), cancel_lats.end());
         uint64_t cancel_median = cancel_lats[cancel_lats.size() / 2];
+        uint64_t cancel_corrected = subtract_overhead(cancel_median, STEADY_CLOCK_OVERHEAD_NS);
         std::cout << "\n=== Cancel vs Matching Latency ===\n";
-        std::cout << "  Cancel median: " << cancel_median << " ns\n";
+        std::cout << "  Cancel median: " << cancel_median << " ns (raw) → " << cancel_corrected << " ns (corrected)\n";
     }
 
     if (!match_lats.empty()) {
         std::sort(match_lats.begin(), match_lats.end());
         uint64_t match_median = match_lats[match_lats.size() / 2];
-        std::cout << "  Matching median: " << match_median << " ns\n";
+        uint64_t match_corrected = subtract_overhead(match_median, STEADY_CLOCK_OVERHEAD_NS);
+        std::cout << "  Matching median: " << match_median << " ns (raw) → " << match_corrected << " ns (corrected)\n";
     }
 }

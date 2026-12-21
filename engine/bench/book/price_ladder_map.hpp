@@ -28,8 +28,11 @@ public:
     explicit PriceLadderMap(double min_price = 0.0, double max_price = 500.0,
                              double tick = 0.01, std::size_t max_orders = 65536);
 
+    void setOrderStorage(Order* storage) noexcept { order_storage_ = storage; }
+
     void   insert(Order* order);
-    bool   cancel(uint64_t order_id, auto reclaim = nullptr);
+    template<typename F = std::nullptr_t>
+    bool   cancel(uint64_t order_id, F reclaim = nullptr);
     bool   canFill(Side side, double price, int32_t qty) const noexcept;
 
     template<typename F = std::nullptr_t>
@@ -42,10 +45,14 @@ public:
 
 private:
     struct Level {
-        Order* head = nullptr;
-        Order* tail = nullptr;
+        uint32_t head = 0xFFFFFFFFu;
+        uint32_t tail = 0xFFFFFFFFu;
         int32_t depth = 0;
     };
+
+    Order* order_storage_ = nullptr;
+    uint32_t order_to_idx(Order* o) const noexcept { return static_cast<uint32_t>(o - order_storage_); }
+    Order* idx_to_order(uint32_t idx) const noexcept { return &order_storage_[idx]; }
 
     // bids: highest price first (descending), asks: lowest price first (ascending)
     std::map<double, Level, std::greater<double>> bids_;

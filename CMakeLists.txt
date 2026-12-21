@@ -6,7 +6,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Release flags: optimise + enable x86 intrinsics for RDTSC
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    add_compile_options(-O3 -march=native)
+    add_compile_options(-O3 -march=native -g)
+endif()
+
+# RelWithDebInfo: good for profiling (keeps perf data)
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    add_compile_options(-O2 -march=native -g)
+endif()
+
+# Profile: for gprof profiling (simpler, no sudo needed)
+if(CMAKE_BUILD_TYPE STREQUAL "Profile")
+    add_compile_options(-O3 -march=native -g -pg)
+    add_link_options(-pg)
 endif()
 
 set(SQLITE_SRC ${CMAKE_SOURCE_DIR}/third_party/sqlite/sqlite3.c)
@@ -21,11 +32,13 @@ else()
 endif()
 
 set(ENGINE_SOURCES
-    engine/price_ladder.cpp
-    engine/matching_engine.cpp
-    engine/simulation.cpp
-    engine/metrics.cpp
-    engine/trade_store.cpp
+    engine/core/book/price_ladder.cpp
+    engine/core/matching/matching_engine.cpp
+    engine/core/matching/metrics.cpp
+    engine/core/io/simulation.cpp
+    engine/core/io/trade_store.cpp
+    engine/bench/book/price_ladder_map.cpp
+    engine/bench/matching/matching_engine_mutex.cpp
 )
 
 add_library(engine_lib STATIC ${ENGINE_SOURCES})

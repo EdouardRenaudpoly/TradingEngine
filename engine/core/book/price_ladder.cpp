@@ -1,23 +1,6 @@
 #include "price_ladder.hpp"
 #include <cmath>
 #include <cstring>
-#include <algorithm>
-
-
-void PriceLadder::Level::push(Order* o) noexcept {
-    o->next = nullptr;
-    if (tail) tail->next = o;
-    else      head = o;
-    tail = o;
-    total_qty += o->remaining;
-}
-
-void PriceLadder::Level::pop() noexcept {
-    if (!head) return;
-    total_qty -= head->remaining;
-    head = head->next;
-    if (!head) tail = nullptr;
-}
 
 
 PriceLadder::PriceLadder(double min_price, double max_price, double tick_size,
@@ -31,6 +14,7 @@ PriceLadder::PriceLadder(double min_price, double max_price, double tick_size,
     bids_.resize(num_levels_);
     asks_.resize(num_levels_);
     order_level_.assign(max_orders, -1);
+    order_nodes_.resize(max_orders);
 }
 
 int32_t PriceLadder::priceToIdx(double price) const noexcept {
@@ -58,11 +42,27 @@ bool PriceLadder::insert(Order* order) {
         return false;
     }
 
+    uint32_t order_idx = order_to_idx(order);
+    order->next_in_level = 0xFFFFFFFFu;
+    Level& level = (order->side == Side::BUY) ? bids_[idx] : asks_[idx];
+
+    // Initialize OrderNode
+    OrderNode& node = order_nodes_[order_idx];
+    node.prev_in_queue = level.tail;
+    node.next_in_queue = 0xFFFFFFFFu;
+
+    if (level.empty()) {
+        level.head = order_idx;
+    } else {
+        idx_to_order(level.tail)->next_in_level = order_idx;
+        order_nodes_[level.tail].next_in_queue = order_idx;
+    }
+    level.tail = order_idx;
+    level.total_qty += order->remaining;
+
     if (order->side == Side::BUY) {
-        bids_[idx].push(order);
         if (idx > best_bid_idx_) best_bid_idx_ = idx;
     } else {
-        asks_[idx].push(order);
         if (idx < best_ask_idx_) best_ask_idx_ = idx;
     }
     order_level_[order->id % order_cap_] = idx;

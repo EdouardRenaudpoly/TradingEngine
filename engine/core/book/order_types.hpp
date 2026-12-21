@@ -36,7 +36,7 @@ struct alignas(64) Order {
         uint32_t    next_free_idx;  // pool free-list link (only used by pool, not user)
     };
 
-    Order*      next         = nullptr; // intrusive link: price-level FIFO
+    uint32_t    next_in_level = 0xFFFFFFFFu; // index-based FIFO link: price-level FIFO
 
     void setSymbol(const char* s) noexcept {
         std::strncpy(symbol, s, 7);

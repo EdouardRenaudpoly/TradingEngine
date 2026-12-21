@@ -5,19 +5,19 @@
 PriceLadderMap::PriceLadderMap(double, double, double, std::size_t) {}
 
 void PriceLadderMap::pushLevel(Level& lv, Order* o) {
-    o->next = nullptr;
-    if (!lv.head) { lv.head = lv.tail = o; }
-    else          { lv.tail->next = o; lv.tail = o; }
+    uint32_t order_idx = order_to_idx(o);
+    o->next_in_level = 0xFFFFFFFFu;
+    if (lv.head == 0xFFFFFFFFu) { lv.head = lv.tail = order_idx; }
+    else                        { idx_to_order(lv.tail)->next_in_level = order_idx; lv.tail = order_idx; }
     lv.depth += o->remaining;
 }
 
 Order* PriceLadderMap::popLevel(Level& lv) {
-    Order* o = lv.head;
-    if (o) {
-        lv.head = o->next;
-        if (!lv.head) lv.tail = nullptr;
-        lv.depth -= o->remaining;
-    }
+    if (lv.head == 0xFFFFFFFFu) return nullptr;
+    Order* o = idx_to_order(lv.head);
+    lv.head = o->next_in_level;
+    if (lv.head == 0xFFFFFFFFu) lv.tail = 0xFFFFFFFFu;
+    lv.depth -= o->remaining;
     return o;
 }
 
@@ -29,7 +29,8 @@ void PriceLadderMap::insert(Order* order) {
         pushLevel(asks_[order->price], order);
 }
 
-bool PriceLadderMap::cancel(uint64_t order_id, auto reclaim) {
+template<typename F>
+bool PriceLadderMap::cancel(uint64_t order_id, F reclaim) {
     auto pit = order_price_.find(order_id);
     if (pit == order_price_.end()) return false;
     double price = pit->second;
@@ -39,26 +40,34 @@ bool PriceLadderMap::cancel(uint64_t order_id, auto reclaim) {
         auto it = book.find(price);
         if (it == book.end()) return false;
         Level& lv = it->second;
-        Order** cur = &lv.head;
-        while (*cur) {
-            if ((*cur)->id == order_id) {
-                Order* o = *cur;
-                *cur = o->next;
+        uint32_t prev_idx = 0xFFFFFFFFu;
+        uint32_t cur_idx = lv.head;
+        while (cur_idx != 0xFFFFFFFFu) {
+            Order* cur = idx_to_order(cur_idx);
+            if (cur->id == order_id) {
+                Order* o = cur;
+                uint32_t next_idx = o->next_in_level;
+                if (prev_idx != 0xFFFFFFFFu) {
+                    idx_to_order(prev_idx)->next_in_level = next_idx;
+                } else {
+                    lv.head = next_idx;
+                }
                 // Fix tail: if we removed the last node, find new tail by traversing
-                if (!*cur) {
+                if (next_idx == 0xFFFFFFFFu) {
                     // find new tail
-                    Order* t = lv.head;
-                    lv.tail = nullptr;
-                    while (t) { lv.tail = t; t = t->next; }
+                    uint32_t t_idx = lv.head;
+                    lv.tail = 0xFFFFFFFFu;
+                    while (t_idx != 0xFFFFFFFFu) { lv.tail = t_idx; t_idx = idx_to_order(t_idx)->next_in_level; }
                 }
                 lv.depth -= o->remaining;
                 o->status = OrderStatus::CANCELLED;
                 if constexpr (!std::is_null_pointer_v<std::decay_t<decltype(reclaim)>>)
                     reclaim(o);
-                if (lv.head == nullptr) book.erase(it);
+                if (lv.head == 0xFFFFFFFFu) book.erase(it);
                 return true;
             }
-            cur = &(*cur)->next;
+            prev_idx = cur_idx;
+            cur_idx = cur->next_in_level;
         }
         return false;
     };
@@ -94,8 +103,8 @@ std::vector<Trade> PriceLadderMap::match(F on_filled) {
 
         Level& bid_lv = bid_it->second;
         Level& ask_lv = ask_it->second;
-        Order* bid = bid_lv.head;
-        Order* ask = ask_lv.head;
+        Order* bid = (bid_lv.head != 0xFFFFFFFFu) ? idx_to_order(bid_lv.head) : nullptr;
+        Order* ask = (ask_lv.head != 0xFFFFFFFFu) ? idx_to_order(ask_lv.head) : nullptr;
 
         int32_t qty = std::min(bid->remaining, ask->remaining);
         Trade t;
@@ -117,14 +126,14 @@ std::vector<Trade> PriceLadderMap::match(F on_filled) {
             order_price_.erase(bid->id);
             bid->status = OrderStatus::FILLED;
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>) on_filled(bid);
-            if (bid_lv.head == nullptr) bids_.erase(bid_it);
+            if (bid_lv.head == 0xFFFFFFFFu) bids_.erase(bid_it);
         }
         if (ask->remaining == 0) {
             popLevel(ask_lv);
             order_price_.erase(ask->id);
             ask->status = OrderStatus::FILLED;
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>) on_filled(ask);
-            if (ask_lv.head == nullptr) asks_.erase(ask_it);
+            if (ask_lv.head == 0xFFFFFFFFu) asks_.erase(ask_it);
         }
     }
     return trades;
@@ -139,7 +148,8 @@ std::vector<Trade> PriceLadderMap::matchMarket(Order* aggressor, F on_filled) {
         while (aggressor->remaining > 0 && !book.empty()) {
             auto it    = book.begin();
             Level& lv  = it->second;
-            Order* resting = lv.head;
+            Order* resting = (lv.head != 0xFFFFFFFFu) ? idx_to_order(lv.head) : nullptr;
+            if (!resting) break;
 
             int32_t qty = std::min(aggressor->remaining, resting->remaining);
             Trade t;
@@ -160,7 +170,7 @@ std::vector<Trade> PriceLadderMap::matchMarket(Order* aggressor, F on_filled) {
                 order_price_.erase(resting->id);
                 resting->status = OrderStatus::FILLED;
                 if constexpr (!std::is_null_pointer_v<std::decay_t<F>>) on_filled(resting);
-                if (lv.head == nullptr) book.erase(it);
+                if (lv.head == 0xFFFFFFFFu) book.erase(it);
             }
         }
     };

@@ -201,7 +201,10 @@ void MatchingEngineBase<P,Q>::setupRealTimeThreading(int cpu_affinity) noexcept 
 template<typename P, typename Q>
 PriceLadder& MatchingEngineBase<P,Q>::getOrCreateBook(const char* symbol) {
     auto& ptr = books_[symbolToKey(symbol)];
-    if (!ptr) ptr = std::make_unique<PriceLadder>(0.0, 500.0, 0.01, POOL_SIZE);
+    if (!ptr) {
+        ptr = std::make_unique<PriceLadder>(0.0, 500.0, 0.01, POOL_SIZE);
+        ptr->setOrderStorage(pool_.storage_base());
+    }
     return *ptr;
 }
 
@@ -231,7 +234,7 @@ Order* MatchingEngineBase<P,Q>::submit(uint64_t trader_id, const char* symbol,
     o->peak_size    = peak_size;
     o->status       = OrderStatus::NEW;
     o->timestamp_ns = rdtsc();
-    o->next         = nullptr;
+    o->next_in_level = 0xFFFFFFFFu;
     o->setSymbol(symbol);
 
     if (!queue_.push(o)) {
@@ -306,7 +309,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
                     r->remaining  = tranche;
                     r->quantity   = tranche;
                     r->status     = OrderStatus::NEW;
-                    r->next       = nullptr;
+                    r->next_in_level = 0xFFFFFFFFu;
                     r->timestamp_ns = rdtsc();
 
                     if (state.hidden_remaining > 0)

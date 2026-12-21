@@ -162,7 +162,18 @@ The matching loop walks adjacent slots inward from best price. This is a sequent
 
 **Memory cost:** [0, 500] with tick 0.01 → 50 001 levels × 2 sides × 32 bytes ≈ 3.2 MB per book. This fits in L3 cache on modern processors.
 
-Relevant code: `engine/price_ladder.hpp`, `engine/price_ladder.cpp`.
+**Measured (100 000 orders, `--benchmark-compare-book`):**
+
+```
+                        Flat array      std::map        Speedup
+----------------------------------------------------------------
+Insert (ops/s)          298 859 849     10 565 370      28×
+Match/sweep (ops/s)     107 281 403     46 211 895      2.3×
+```
+
+Insert measures 100 000 distinct price levels: `priceToIdx` is a single multiply-add vs `std::map::insert`'s average 16 comparisons. Match/sweep measures 50 000 market sells consuming a pre-filled book: flat array scan is O(N) total (best-bid pointer advances 1 tick per fill), while `std::map` must rebalance the red-black tree on each erase — O(log N) per fill, O(N log N) total.
+
+Relevant code: `engine/core/book/price_ladder.hpp`, `engine/core/book/price_ladder.cpp`, `engine/bench/book/price_ladder_map.hpp`.
 
 ---
 

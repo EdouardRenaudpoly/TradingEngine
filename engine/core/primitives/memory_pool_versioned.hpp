@@ -69,6 +69,8 @@ public:
 
     static constexpr std::size_t capacity() noexcept { return Capacity; }
 
+    T* storage_base() noexcept { return &storage_[0]; }
+
 private:
     alignas(64) std::atomic<TaggedPtr> head_;
     alignas(64) std::array<T, Capacity> storage_;

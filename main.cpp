@@ -219,7 +219,7 @@ static void runBenchmarkCompareBook(int n_orders) {
     }
 
     auto resetInsert = [&]() {
-        for (auto& o : insert_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next = nullptr; }
+        for (auto& o : insert_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next_in_level = 0xFFFFFFFFu; }
     };
 
     // Warm up.
@@ -266,10 +266,10 @@ static void runBenchmarkCompareBook(int n_orders) {
     }
 
     auto resetBids = [&]() {
-        for (auto& o : bid_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next = nullptr; }
+        for (auto& o : bid_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next_in_level = 0xFFFFFFFFu; }
     };
     auto resetSells = [&]() {
-        for (auto& o : sell_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next = nullptr; }
+        for (auto& o : sell_orders) { o.remaining = o.quantity; o.status = OrderStatus::NEW; o.next_in_level = 0xFFFFFFFFu; }
     };
 
     // Warm up.

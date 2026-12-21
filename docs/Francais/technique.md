@@ -162,7 +162,18 @@ La boucle de matching parcourt des slots adjacents vers l'intérieur depuis le m
 
 **Coût mémoire :** [0, 500] avec tick 0.01 → 50 001 niveaux × 2 côtés × 32 octets ≈ 3.2 Mo par carnet. Tient dans le cache L3 des processeurs modernes.
 
-Code concerné : `engine/price_ladder.hpp`, `engine/price_ladder.cpp`.
+**Mesuré (100 000 ordres, `--benchmark-compare-book`) :**
+
+```
+                        Tableau plat    std::map        Accélération
+--------------------------------------------------------------------
+Insertion (ops/s)       298 859 849     10 565 370      28×
+Matching/balayage       107 281 403     46 211 895      2.3×
+```
+
+L'insertion mesure 100 000 niveaux de prix distincts : `priceToIdx` est un seul multiply-add contre 16 comparaisons en moyenne pour `std::map::insert`. Le matching/balayage mesure 50 000 ventes marché consommant un carnet pré-rempli : le scan du tableau plat est O(N) au total (le pointeur best-bid avance d'un tick par fill), tandis que `std::map` doit rééquilibrer l'arbre rouge-noir après chaque effacement — O(log N) par fill, O(N log N) au total.
+
+Code concerné : `engine/core/book/price_ladder.hpp`, `engine/core/book/price_ladder.cpp`, `engine/bench/book/price_ladder_map.hpp`.
 
 ---
 

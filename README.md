@@ -59,6 +59,16 @@ python3 tools/itch_to_csv.py S010303-v2.txt data/nasdaq_20030103.csv \
 ./build/engine --benchmark --orders 100000
 ```
 
+**Lock-free vs mutex comparison:**
+```bash
+./build/engine --benchmark-compare --orders 100000
+```
+
+**Price ladder vs std::map comparison:**
+```bash
+./build/engine --benchmark-compare-book --orders 100000
+```
+
 **Tests:**
 ```bash
 cd build && ctest --output-on-failure
@@ -103,6 +113,27 @@ Latency p99 :     893 ns
 ```
 
 p50 is the median dispatch time per order (price-level lookup + match loop). Synthetic p99 spikes come from iceberg replenishment cycles. NASDAQ p99 is ~47× lower because real order flow is predominantly LIMIT orders with no icebergs, and prices cluster near the market price so the matching loop exits sooner.
+
+**Lock-free vs mutex** — same workload, same seed, swapping `std::mutex` for atomic CAS in pool and queue:
+
+```
+                      Lock-free     Mutex         Speedup
+------------------------------------------------------------
+Throughput (ord/s)    710 000       607 000        1.17×
+```
+
+The speedup is ~1.17× on full-engine throughput. Pool allocation and queue push/pop account for one call each per order; the rest of each order's time is spent in the matching loop (price-level lookup, linked-list traversal, trade generation). The mutex overhead is real but diluted by the match work — isolating the sync operations alone shows a larger gap.
+
+**Price ladder vs std::map** — 100 000 orders, same workload, swapping the flat array book for a `std::map`-based reference:
+
+```
+                        Flat array      std::map        Speedup
+----------------------------------------------------------------
+Insert (ops/s)          298 859 849     10 565 370      28×
+Match/sweep (ops/s)     107 281 403     46 211 895      2.3×
+```
+
+Insert: 100 000 distinct price levels. Flat array uses a single integer index (`O(1)`); `std::map` performs an average of 16 comparisons per insertion (`O(log n)`). Match/sweep: 50 000 pre-filled BUY levels consumed by 50 000 market SELLs. Flat array scan is `O(N)` total (best-bid pointer moves 1 tick per fill); `std::map` must rebalance the red-black tree after each erase, costing `O(log N)` per fill → `O(N log N)` total.
 
 **Performance history** — three optimizations applied after initial implementation (measured single-thread for apples-to-apples comparison):
 

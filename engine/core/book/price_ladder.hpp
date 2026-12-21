@@ -48,15 +48,20 @@ public:
     Snapshot snapshot() const;
     bool     empty()    const noexcept;
 
+    void setOrderStorage(Order* storage) noexcept { order_storage_ = storage; }
+
 private:
     struct Level {
-        Order*  head      = nullptr;
-        Order*  tail      = nullptr;
-        int32_t total_qty = 0;
+        uint32_t head      = 0xFFFFFFFFu;
+        uint32_t tail      = 0xFFFFFFFFu;
+        int32_t  total_qty = 0;
 
-        bool empty() const noexcept { return head == nullptr; }
-        void push(Order* o) noexcept;
-        void pop()          noexcept;
+        bool empty() const noexcept { return head == 0xFFFFFFFFu; }
+    };
+
+    struct OrderNode {
+        uint32_t prev_in_queue = 0xFFFFFFFFu;
+        uint32_t next_in_queue = 0xFFFFFFFFu;
     };
 
     std::vector<Level> bids_;
@@ -67,11 +72,25 @@ private:
     std::vector<int32_t> order_level_;
     std::size_t          order_cap_;
 
+    // OrderNode for O(1) cancel: stores prev/next indices in queue
+    std::vector<OrderNode> order_nodes_;
+
+    // Pool storage pointer for index-based FIFO traversal
+    Order* order_storage_ = nullptr;
+
     double  min_price_;
     double  tick_size_;
     int32_t num_levels_;
     int32_t best_bid_idx_ = -1;
     int32_t best_ask_idx_;
+
+    // Helper functions for index-based operations
+    uint32_t order_to_idx(Order* o) const noexcept {
+        return static_cast<uint32_t>(o - order_storage_);
+    }
+    Order* idx_to_order(uint32_t idx) const noexcept {
+        return &order_storage_[idx];
+    }
 
     int32_t priceToIdx(double price) const noexcept;
     double  idxToPrice(int32_t idx)  const noexcept;
@@ -83,37 +102,57 @@ private:
 
 template<typename F>
 bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
-    int32_t& slot = order_level_[order_id % order_cap_];
+    uint32_t order_slot = order_id % order_cap_;
+    int32_t& slot = order_level_[order_slot];
     if (slot == -1) return false;
 
-    int32_t idx = slot;
+    int32_t price_idx = slot;
     slot = -1;
 
+    // Try both sides: order could be in bids or asks at this price level
     for (int pass = 0; pass < 2; ++pass) {
-        Level& level = (pass == 0) ? bids_[idx] : asks_[idx];
+        Level& level = (pass == 0) ? bids_[price_idx] : asks_[price_idx];
         Side   side  = (pass == 0) ? Side::BUY  : Side::SELL;
 
-        Order* prev = nullptr;
-        Order* cur  = level.head;
-        while (cur) {
-            if (cur->id == order_id) {
-                if (prev) prev->next  = cur->next;
-                else      level.head  = cur->next;
-                if (level.tail == cur) level.tail = prev;
-                level.total_qty -= cur->remaining;
-                cur->status = OrderStatus::CANCELLED;
-                cur->next   = nullptr;
-                if (level.empty()) {
-                    if (side == Side::BUY) updateBestBid();
-                    else                   updateBestAsk();
-                }
-                if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
-                    on_removed(cur);
-                return true;
-            }
-            prev = cur;
-            cur  = cur->next;
+        // O(1) access to the order via direct index calculation
+        // The order pointer is at order_storage_[order_slot]
+        uint32_t order_idx = order_to_idx(order_storage_ + order_slot);
+
+        // Verify order exists at this level
+        Order* cur = idx_to_order(order_idx);
+        if (cur->id != order_id) continue;  // Not in this level/side
+
+        // O(1) unlink using OrderNode
+        OrderNode& node = order_nodes_[order_idx];
+        uint32_t prev_idx = node.prev_in_queue;
+        uint32_t next_idx = node.next_in_queue;
+
+        // Unlink from queue
+        if (prev_idx != 0xFFFFFFFFu) {
+            idx_to_order(prev_idx)->next_in_level = next_idx;
+            order_nodes_[prev_idx].next_in_queue = next_idx;
+        } else {
+            level.head = next_idx;
         }
+
+        if (next_idx != 0xFFFFFFFFu) {
+            order_nodes_[next_idx].prev_in_queue = prev_idx;
+        } else {
+            level.tail = prev_idx;
+        }
+
+        level.total_qty -= cur->remaining;
+        cur->status = OrderStatus::CANCELLED;
+        cur->next_in_level = 0xFFFFFFFFu;
+
+        if (level.empty()) {
+            if (side == Side::BUY) updateBestBid();
+            else                   updateBestAsk();
+        }
+
+        if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
+            on_removed(cur);
+        return true;
     }
     return false;
 }
@@ -129,8 +168,8 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
         Level& bid_lvl = bids_[best_bid_idx_];
         Level& ask_lvl = asks_[best_ask_idx_];
 
-        Order* bid = bid_lvl.head;
-        Order* ask = ask_lvl.head;
+        Order* bid = idx_to_order(bid_lvl.head);
+        Order* ask = idx_to_order(ask_lvl.head);
 
         int32_t filled     = std::min(bid->remaining, ask->remaining);
         double  exec_price = idxToPrice(best_ask_idx_);
@@ -152,7 +191,8 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
         if (bid->remaining == 0) {
             bid->status = OrderStatus::FILLED;
             order_level_[bid->id % order_cap_] = -1;
-            bid_lvl.pop();
+            bid_lvl.head = bid->next_in_level;
+            if (bid_lvl.empty()) bid_lvl.tail = 0xFFFFFFFFu;
             if (bid_lvl.empty()) updateBestBid();
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
                 on_filled(bid);
@@ -163,7 +203,8 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
         if (ask->remaining == 0) {
             ask->status = OrderStatus::FILLED;
             order_level_[ask->id % order_cap_] = -1;
-            ask_lvl.pop();
+            ask_lvl.head = ask->next_in_level;
+            if (ask_lvl.empty()) ask_lvl.tail = 0xFFFFFFFFu;
             if (ask_lvl.empty()) updateBestAsk();
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
                 on_filled(ask);
@@ -194,7 +235,7 @@ std::vector<Trade> PriceLadder::matchMarket(Order* order, F on_filled) {
             exec_price  = idxToPrice(best_bid_idx_);
         }
 
-        Order*  passive = passive_lvl->head;
+        Order*  passive = idx_to_order(passive_lvl->head);
         int32_t filled  = std::min(order->remaining, passive->remaining);
 
         Trade t;
@@ -213,7 +254,8 @@ std::vector<Trade> PriceLadder::matchMarket(Order* order, F on_filled) {
         if (passive->remaining == 0) {
             passive->status = OrderStatus::FILLED;
             order_level_[passive->id % order_cap_] = -1;
-            passive_lvl->pop();
+            passive_lvl->head = passive->next_in_level;
+            if (passive_lvl->empty()) passive_lvl->tail = 0xFFFFFFFFu;
             if (is_buy) { if (passive_lvl->empty()) updateBestAsk(); }
             else         { if (passive_lvl->empty()) updateBestBid(); }
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)

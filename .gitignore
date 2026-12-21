@@ -1,5 +1,8 @@
-# Build
+# Build directories
 build/
+build_comparison/
+build_gprof/
+build_profile/
 cmake-build-*/
 
 # CMake generated
@@ -20,6 +23,11 @@ Makefile
 data/session.json
 *.env
 .env
+
+# Profiling
+gmon.out
+*.prof
+*.perf
 
 # ITCH raw data and generated full datasets (too large for git)
 # Use tools/itch_to_csv.py to regenerate from the raw ITCH file

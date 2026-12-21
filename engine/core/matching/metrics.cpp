@@ -12,16 +12,17 @@ void Metrics::record(const Trade& trade) {
         m.trade_count++;
         m.volume += trade.quantity;
 
+        // All prices in cents, so pnl and vwap are also in cents
         if (is_buyer)
-            m.pnl -= trade.price * trade.quantity;
+            m.pnl -= trade.price_cents * trade.quantity;
         else
-            m.pnl += trade.price * trade.quantity;
+            m.pnl += trade.price_cents * trade.quantity;
 
-        if (trade.mid_at_fill > 0.0)
-            m.slippage += std::abs(trade.price - trade.mid_at_fill) * trade.quantity;
+        if (trade.mid_at_fill_cents > 0) [[likely]]
+            m.slippage += std::abs(trade.price_cents - trade.mid_at_fill_cents) * trade.quantity;
 
         double prev_vol = static_cast<double>(m.volume - trade.quantity);
-        m.vwap = (m.vwap * prev_vol + trade.price * trade.quantity) / m.volume;
+        m.vwap = (m.vwap * prev_vol + trade.price_cents * trade.quantity) / m.volume;
     };
 
     update(trade.buyer_id,  true);

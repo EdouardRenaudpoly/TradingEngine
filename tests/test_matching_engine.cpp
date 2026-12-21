@@ -19,7 +19,7 @@ TEST(MatchingEngine, PostOnly_AcceptedWhenNoImmedateMatch) {
     EXPECT_EQ(e.stats().orders_rejected, 0u);
     // Book should now have the resting bid
     auto snap = e.bookSnapshot("AAPL");
-    EXPECT_DOUBLE_EQ(snap.best_bid, 150.0);
+    EXPECT_DOUBLE_EQ(snap.best_bid_cents / 100.0, 150.0);
 }
 
 TEST(MatchingEngine, PostOnly_RejectedWhenWouldCross) {

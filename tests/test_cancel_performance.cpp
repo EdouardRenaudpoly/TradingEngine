@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "../engine/core/book/price_ladder.hpp"
-#include "../engine/core/primitives/memory_pool_versioned.hpp"
+#include "../engine/core/primitives/memory_pool.hpp"
 #include <chrono>
 #include <vector>
 #include <random>
@@ -24,7 +24,7 @@ protected:
         static uint64_t next_id = 1;
         o->id = next_id++;
         o->trader_id = trader_id;
-        o->price = price;
+        o->price_cents = static_cast<int32_t>(std::round(price * 100.0));
         o->quantity = qty;
         o->remaining = qty;
         o->side = side;

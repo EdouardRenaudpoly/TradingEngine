@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "engine/core/primitives/memory_pool.hpp"
-#include "engine/core/primitives/memory_pool_versioned.hpp"
+#include "engine/core/primitives/memory_pool.hpp"
 #include "engine/core/primitives/latency.hpp"
 #include "engine/core/book/order_types.hpp"
 #include <chrono>
@@ -24,7 +24,7 @@ protected:
 // ============================================================================
 
 TEST_F(PoolComparisonBench, TreiberStack_AllocDealloc_Contention) {
-    MemoryPool<Order, 4096> pool;
+    MemoryPoolVersioned<Order, 4096> pool;
     std::vector<Order*> allocated;
 
     // Warm up
@@ -101,7 +101,7 @@ TEST_F(PoolComparisonBench, VersionedPool_AllocDealloc_Contention) {
 // ============================================================================
 
 TEST_F(PoolComparisonBench, TreiberStack_RapidFireABA) {
-    MemoryPool<Order, 4096> pool;
+    MemoryPoolVersioned<Order, 4096> pool;
 
     for (int iter = 0; iter < 10'000; ++iter) {
         // Allocate
@@ -154,7 +154,7 @@ TEST_F(PoolComparisonBench, VersionedPool_RapidFireABA) {
 // ============================================================================
 
 TEST_F(PoolComparisonBench, TreiberStack_HeavyContention) {
-    MemoryPool<Order, 4096> pool;
+    MemoryPoolVersioned<Order, 4096> pool;
     LatencyTracker alloc_lat, dealloc_lat;
 
     std::vector<Order*> allocated;

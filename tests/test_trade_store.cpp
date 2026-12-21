@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include "engine/core/io/trade_store.hpp"
 #include "engine/core/matching/metrics.hpp"
 #include <cstring>
@@ -10,13 +11,13 @@ static Trade makeTrade(uint64_t buyer, uint64_t seller, const char* sym,
                         double price, int32_t qty,
                         double mid = 0.0, float imb = 0.0f) {
     Trade t{};
-    t.buyer_id       = buyer;
-    t.seller_id      = seller;
-    t.price          = price;
-    t.quantity       = qty;
-    t.timestamp_ns   = 999;
-    t.mid_at_fill    = mid;
-    t.book_imbalance = imb;
+    t.buyer_id              = buyer;
+    t.seller_id             = seller;
+    t.price_cents           = static_cast<int32_t>(std::round(price * 100.0));
+    t.quantity              = qty;
+    t.timestamp_ns          = 999;
+    t.mid_at_fill_cents     = static_cast<int32_t>(std::round(mid * 100.0));
+    t.book_imbalance        = imb;
     std::strncpy(t.symbol, sym, 7);
     t.symbol[7] = '\0';
     return t;
@@ -100,7 +101,7 @@ TEST_F(TradeStoreTest, InsertMetrics_RowCountMatchesDistinctTraders) {
 }
 
 TEST_F(TradeStoreTest, InsertMetrics_PnLIsCorrect) {
-    // Buyer pays, seller receives. Seller 2 should have pnl = +150*100 = +15000.
+    // Buyer pays, seller receives. Seller 2 should have pnl = +150*100 = +15000 dollars = +1500000 cents.
     Metrics m;
     m.record(makeTrade(1, 2, "AAPL", 150.0, 100));
     {
@@ -116,7 +117,7 @@ TEST_F(TradeStoreTest, InsertMetrics_PnLIsCorrect) {
         -1, &stmt, nullptr);
 
     ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-    EXPECT_NEAR(sqlite3_column_double(stmt, 0), 15000.0, 1e-9);
+    EXPECT_NEAR(sqlite3_column_double(stmt, 0), 1500000.0, 1e-9);  // pnl in cents
     sqlite3_finalize(stmt);
     sqlite3_close(db);
 }

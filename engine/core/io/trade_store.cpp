@@ -83,10 +83,10 @@ void TradeStore::insertTrades(const std::vector<Trade>& trades) {
         sqlite3_bind_text   (ins_trade_, 1, t.symbol,          -1, SQLITE_STATIC);
         sqlite3_bind_int64  (ins_trade_, 2, static_cast<sqlite3_int64>(t.buyer_id));
         sqlite3_bind_int64  (ins_trade_, 3, static_cast<sqlite3_int64>(t.seller_id));
-        sqlite3_bind_double (ins_trade_, 4, t.price);
+        sqlite3_bind_double (ins_trade_, 4, t.price_cents / 100.0);  // Convert cents to dollars
         sqlite3_bind_int    (ins_trade_, 5, t.quantity);
         sqlite3_bind_int64  (ins_trade_, 6, static_cast<sqlite3_int64>(t.timestamp_ns));
-        sqlite3_bind_double (ins_trade_, 7, t.mid_at_fill);
+        sqlite3_bind_double (ins_trade_, 7, t.mid_at_fill_cents / 100.0);  // Convert cents to dollars
         sqlite3_bind_double (ins_trade_, 8, static_cast<double>(t.book_imbalance));
 
         if (sqlite3_step(ins_trade_) != SQLITE_DONE)

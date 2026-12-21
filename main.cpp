@@ -213,7 +213,7 @@ static void runBenchmarkCompareBook(int n_orders) {
         o.trader_id = 1;
         o.type      = OrderType::LIMIT;
         o.side      = Side::BUY;
-        o.price     = 0.01 + i * 0.01;  // 0.01 … N*0.01 (all distinct, within [0,500])
+        o.price_cents = static_cast<int32_t>(std::round((0.01 + i * 0.01) * 100.0));  // 1 … N cents
         o.quantity  = o.remaining = 10;
         o.peak_size = 0;
     }
@@ -250,7 +250,7 @@ static void runBenchmarkCompareBook(int n_orders) {
         o.trader_id = 1;
         o.type     = OrderType::LIMIT;
         o.side     = Side::BUY;
-        o.price    = (half - i) * 0.01;                 // 500.00 down to 0.01
+        o.price_cents = static_cast<int32_t>((half - i));  // half*100 down to 1*100 cents
         o.quantity = o.remaining = 1;
         o.peak_size = 0;
     }

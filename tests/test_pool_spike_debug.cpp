@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "engine/core/primitives/memory_pool_versioned.hpp"
+#include "engine/core/primitives/memory_pool.hpp"
 #include "engine/core/primitives/latency.hpp"
 #include "engine/core/book/order_types.hpp"
 #include <vector>
@@ -33,7 +33,7 @@ TEST(PoolSpikeDebug, VersionedPool_CaptureSpike) {
 
                     // Print the actual object
                     printf("  Returned Order* = %p, offset = %ld\n",
-                           (void*)o, o - &pool.storage_[0]);
+                           (void*)o, o - pool.storage_base());
                 }
             }
         } else if (!allocated.empty()) {

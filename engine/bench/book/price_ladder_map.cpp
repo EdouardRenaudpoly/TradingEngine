@@ -22,11 +22,11 @@ Order* PriceLadderMap::popLevel(Level& lv) {
 }
 
 void PriceLadderMap::insert(Order* order) {
-    order_price_[order->id] = order->price;
+    order_price_[order->id] = order->price_cents;
     if (order->side == Side::BUY)
-        pushLevel(bids_[order->price], order);
+        pushLevel(bids_[order->price_cents], order);
     else
-        pushLevel(asks_[order->price], order);
+        pushLevel(asks_[order->price_cents], order);
 }
 
 template<typename F>
@@ -108,12 +108,12 @@ std::vector<Trade> PriceLadderMap::match(F on_filled) {
 
         int32_t qty = std::min(bid->remaining, ask->remaining);
         Trade t;
-        t.price     = ask->price;
-        t.quantity  = qty;
-        t.buyer_id  = bid->trader_id;
-        t.seller_id = ask->trader_id;
+        t.price_cents   = ask->price_cents;
+        t.quantity      = qty;
+        t.buyer_id      = bid->trader_id;
+        t.seller_id     = ask->trader_id;
         std::memcpy(t.symbol, bid->symbol, 8);
-        t.timestamp_ns = bid->timestamp_ns;
+        t.timestamp_ns  = bid->timestamp_ns;
         trades.push_back(t);
 
         bid->remaining -= qty;
@@ -153,12 +153,12 @@ std::vector<Trade> PriceLadderMap::matchMarket(Order* aggressor, F on_filled) {
 
             int32_t qty = std::min(aggressor->remaining, resting->remaining);
             Trade t;
-            t.price       = resting->price;
-            t.quantity    = qty;
-            t.buyer_id    = is_buy ? aggressor->trader_id : resting->trader_id;
-            t.seller_id   = is_buy ? resting->trader_id  : aggressor->trader_id;
+            t.price_cents   = resting->price_cents;
+            t.quantity      = qty;
+            t.buyer_id      = is_buy ? aggressor->trader_id : resting->trader_id;
+            t.seller_id     = is_buy ? resting->trader_id  : aggressor->trader_id;
             std::memcpy(t.symbol, aggressor->symbol, 8);
-            t.timestamp_ns = aggressor->timestamp_ns;
+            t.timestamp_ns  = aggressor->timestamp_ns;
             trades.push_back(t);
 
             aggressor->remaining -= qty;

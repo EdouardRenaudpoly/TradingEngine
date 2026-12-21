@@ -3,7 +3,7 @@
 #include "engine/core/book/order_types.hpp"
 
 TEST(MemoryPool, AllocateAndDeallocate) {
-    MemoryPool<Order, 4> pool;
+    MemoryPoolVersioned<Order, 4> pool;
     Order* a = pool.allocate();
     Order* b = pool.allocate();
     ASSERT_NE(a, nullptr);
@@ -16,7 +16,7 @@ TEST(MemoryPool, AllocateAndDeallocate) {
 }
 
 TEST(MemoryPool, ExhaustThenFail) {
-    MemoryPool<Order, 2> pool;
+    MemoryPoolVersioned<Order, 2> pool;
     Order* a = pool.allocate();
     Order* b = pool.allocate();
     ASSERT_NE(a, nullptr);
@@ -28,7 +28,7 @@ TEST(MemoryPool, ExhaustThenFail) {
 
 TEST(MemoryPool, AllSlotsDistinct) {
     constexpr std::size_t N = 64;
-    MemoryPool<Order, N> pool;
+    MemoryPoolVersioned<Order, N> pool;
     std::vector<Order*> ptrs;
     ptrs.reserve(N);
     for (std::size_t i = 0; i < N; ++i) {
@@ -43,5 +43,5 @@ TEST(MemoryPool, AllSlotsDistinct) {
 }
 
 TEST(MemoryPool, Capacity) {
-    EXPECT_EQ((MemoryPool<Order, 128>::capacity()), 128u);
+    EXPECT_EQ((MemoryPoolVersioned<Order, 128>::capacity()), 128u);
 }

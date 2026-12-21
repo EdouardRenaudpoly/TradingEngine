@@ -1,6 +1,6 @@
 #pragma once
 #include "../book/order_types.hpp"
-#include "../primitives/memory_pool_versioned.hpp"
+#include "../primitives/memory_pool.hpp"
 #include "../primitives/spsc_queue.hpp"
 #include "../primitives/latency.hpp"
 #include "../book/price_ladder.hpp"
@@ -224,7 +224,7 @@ Order* MatchingEngineBase<P,Q>::submit(uint64_t trader_id, const char* symbol,
 
     o->id           = next_id_.fetch_add(1, std::memory_order_relaxed);
     o->trader_id    = trader_id;
-    o->price        = price;
+    o->price_cents  = static_cast<int32_t>(std::round(price * 100.0));  // Convert double price to cents
     o->quantity     = quantity;
     o->remaining    = (type == OrderType::ICEBERG && peak_size > 0)
                           ? std::min(peak_size, quantity)
@@ -274,13 +274,13 @@ std::vector<Trade> MatchingEngineBase<P,Q>::processAll() {
 template<typename P, typename Q>
 void MatchingEngineBase<P,Q>::annotateAndRecord(std::vector<Trade>& trades,
                                                   const PriceLadder::Snapshot& snap) {
-    double mid  = snap.mid();
-    float  imb  = snap.imbalance();
+    int32_t mid_cents = snap.mid_cents();
+    float   imb       = snap.imbalance();
 
     for (auto& t : trades) {
-        t.mid_at_fill    = mid;
-        t.book_imbalance = imb;
-        stats_.total_slippage  += std::abs(t.price - mid) * t.quantity;
+        t.mid_at_fill_cents  = mid_cents;
+        t.book_imbalance     = imb;
+        stats_.total_slippage  += std::abs(t.price_cents - mid_cents) * t.quantity;
         stats_.total_imbalance += std::abs(imb);
         stats_.trades_total++;
     }
@@ -359,7 +359,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
         break;
 
     case OrderType::FOK:
-        if (!book.canFill(order->side, order->price, order->remaining)) {
+        if (!book.canFill(order->side, order->price_cents, order->remaining)) [[unlikely]] {
             order->status = OrderStatus::REJECTED;
             stats_.orders_rejected++;
             pool_.deallocate(order);
@@ -370,7 +370,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
         break;
 
     case OrderType::POST_ONLY:
-        if (book.canFill(order->side, order->price, 1)) {
+        if (book.canFill(order->side, order->price_cents, 1)) [[unlikely]] {
             order->status = OrderStatus::REJECTED;
             stats_.orders_rejected++;
             pool_.deallocate(order);

@@ -4,8 +4,15 @@
 #include <concepts>
 #include <cstddef>
 
+// Concept: T must have a uint32_t next_free_idx member for pool free-list management
+template<typename T>
+concept PoolAllocatable = requires(T t) {
+    { t.next_free_idx } -> std::convertible_to<uint32_t&>;
+};
+
 // Versioned pool: uses indices instead of pointers (prevents ABA)
 template<typename T, std::size_t Capacity>
+    requires PoolAllocatable<T>
 class MemoryPoolVersioned {
 public:
     struct TaggedPtr {

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
-#include "engine/price_ladder.hpp"
-#include "engine/memory_pool.hpp"
+#include "engine/core/book/price_ladder.hpp"
+#include "engine/core/primitives/memory_pool.hpp"
 
 // Simple pool for tests
 static MemoryPool<Order, 256> pool;

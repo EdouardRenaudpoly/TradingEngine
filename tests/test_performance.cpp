@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
-#include "engine/matching_engine.hpp"
-#include "engine/latency.hpp"
+#include "engine/core/matching/matching_engine.hpp"
+#include "engine/core/primitives/latency.hpp"
 #include <chrono>
 #include <iostream>
 #include <random>

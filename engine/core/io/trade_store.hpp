@@ -1,6 +1,6 @@
 #pragma once
-#include "order_types.hpp"
-#include "metrics.hpp"
+#include "../book/order_types.hpp"
+#include "../matching/metrics.hpp"
 #include <string>
 #include <vector>
 
@@ -8,7 +8,7 @@
 // When compiled without HAVE_SQLITE3 all methods are no-ops that throw on construct.
 
 #ifdef HAVE_SQLITE3
-#  include "../third_party/sqlite/sqlite3.h"
+#  include "third_party/sqlite/sqlite3.h"
 #endif
 
 class TradeStore {

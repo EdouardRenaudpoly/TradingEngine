@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "engine/metrics.hpp"
+#include "engine/core/matching/metrics.hpp"
 
 static Trade makeTrade(uint64_t buyer, uint64_t seller, double price,
                         int32_t qty, double mid = 0.0) {

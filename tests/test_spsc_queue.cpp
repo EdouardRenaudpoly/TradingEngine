@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "engine/spsc_queue.hpp"
+#include "engine/core/primitives/spsc_queue.hpp"
 #include <thread>
 #include <vector>
 

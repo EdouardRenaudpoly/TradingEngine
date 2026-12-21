@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
-#include "engine/trade_store.hpp"
-#include "engine/metrics.hpp"
+#include "engine/core/io/trade_store.hpp"
+#include "engine/core/matching/metrics.hpp"
 #include <cstring>
 #include <cstdio>
 

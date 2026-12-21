@@ -26,8 +26,17 @@ struct alignas(64) Order {
     OrderType   type         = OrderType::LIMIT;
     OrderStatus status       = OrderStatus::NEW;
     char        symbol[8]    = {};
-    int32_t     peak_size    = 0;   // ICEBERG only: visible tranche size
-    Order*      next         = nullptr; // intrusive link: pool free-list or price-level FIFO
+
+    // Intrusive links:
+    // peak_size and next_free_idx share the same 4-byte slot (never used together)
+    // peak_size: for ICEBERG orders (unused before allocation)
+    // next_free_idx: for pool free-list when in pool (unused after allocation to user)
+    union {
+        int32_t     peak_size;      // ICEBERG only: visible tranche size
+        uint32_t    next_free_idx;  // pool free-list link (only used by pool, not user)
+    };
+
+    Order*      next         = nullptr; // intrusive link: price-level FIFO
 
     void setSymbol(const char* s) noexcept {
         std::strncpy(symbol, s, 7);

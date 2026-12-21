@@ -48,12 +48,16 @@ public:
     void deallocate(T* node) noexcept {
         uint32_t idx = node - &storage_[0];
         TaggedPtr old = head_.load(std::memory_order_relaxed);
-        node->next_free_idx = old.idx;
 
-        while (!head_.compare_exchange_weak(old,
-                {(uint16_t)(old.epoch + 1), (uint16_t)idx},
-                std::memory_order_release,
-                std::memory_order_relaxed));
+        while (true) {
+            node->next_free_idx = old.idx;
+            if (head_.compare_exchange_weak(old,
+                    {(uint16_t)(old.epoch + 1), (uint16_t)idx},
+                    std::memory_order_release,
+                    std::memory_order_relaxed))
+                break;
+            // CAS failed: old is updated with current head_ value by compare_exchange_weak
+        }
     }
 
     static constexpr std::size_t capacity() noexcept { return Capacity; }

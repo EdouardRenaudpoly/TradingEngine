@@ -248,14 +248,9 @@ std::vector<Trade> MatchingEngineBase<P,Q>::processAll() {
     if (cpu_ghz_ <= 0.0) cpu_ghz_ = estimateCpuGhz();
 
     std::vector<Trade> all;
-    int order_count = 0;
 
     while (auto opt = queue_.pop()) {
         Order* o = *opt;
-
-        if (order_count % 1000 == 0 && order_count > 0) {
-            std::cerr << "[processAll] Processed " << order_count << " orders\n" << std::flush;
-        }
 
         uint64_t tsc_now     = rdtsc();
         uint64_t wait_cycles = tsc_now - o->timestamp_ns;
@@ -269,10 +264,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::processAll() {
         processed_.fetch_add(1, std::memory_order_relaxed);
 
         all.insert(all.end(), trades.begin(), trades.end());
-        order_count++;
     }
-
-    std::cerr << "[processAll] Done. Total orders: " << order_count << "\n" << std::flush;
     return all;
 }
 

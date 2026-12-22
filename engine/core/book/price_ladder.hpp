@@ -39,7 +39,7 @@ public:
     bool cancel(uint64_t order_id, F on_removed = nullptr);
 
     template<typename F = std::nullptr_t>
-    std::vector<Trade> match(F on_filled = nullptr);
+    std::vector<Trade> match(Order* aggressive_order = nullptr, F on_filled = nullptr);
 
     template<typename F = std::nullptr_t>
     std::vector<Trade> matchMarket(Order* order, F on_filled = nullptr);
@@ -117,7 +117,11 @@ private:
 
 template<typename F>
 bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
-    uint32_t order_slot = order_id % order_cap_;
+    // ID format: (generation << 16) | actual_pool_idx
+    // Extract pool index (lower 16 bits) for direct lookup
+    uint32_t order_slot = order_id & 0xFFFF;  // Extract lower 16 bits for indexing
+    if (order_slot >= order_cap_) return false;
+
     int32_t& slot = order_level_[order_slot];
     if (slot == -1) return false;
 
@@ -125,7 +129,7 @@ bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
     if (order_idx == 0xFFFFFFFFu) return false;
 
     Order* order = idx_to_order(order_idx);
-    if (order->id != order_id) return false;  // Safety check
+    if (order->id != order_id) return false;  // Safety check: verify generation matches
 
     int32_t price_idx = slot;
     slot = -1;
@@ -169,7 +173,7 @@ bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
 }
 
 template<typename F>
-std::vector<Trade> PriceLadder::match(F on_filled) {
+std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
     std::vector<Trade> trades;
 
     while (best_bid_idx_ >= 0 &&
@@ -184,7 +188,10 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
         Order* ask = idx_to_order(ask_lvl.head);
 
         int32_t filled             = std::min(bid->remaining, ask->remaining);
-        int32_t exec_price_cents   = idxToPrice(best_bid_idx_);
+        // Execute at resting order price: if aggressive is BUY, use ASK price (resting order)
+        int32_t exec_price_cents   = (aggressive_order && aggressive_order->side == Side::BUY)
+                                        ? idxToPrice(best_ask_idx_)   // Aggressive BUY matches resting ASK
+                                        : idxToPrice(best_bid_idx_);  // Aggressive SELL or unknown matches resting BID
 
         Trade t;
         t.buyer_id        = bid->trader_id;

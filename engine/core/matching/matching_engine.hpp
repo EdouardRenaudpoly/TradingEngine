@@ -298,13 +298,14 @@ void MatchingEngineBase<P,Q>::annotateAndRecord(std::vector<Trade>& trades,
 template<typename P, typename Q>
 std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
     PriceLadder& book = getOrCreateBook(order->symbol);
+    Order* storage_base = pool_.storage_base();  // Get storage base for ID generation
 
     // Lazy snapshot: only compute if we have trades (88% non-matching orders skip this)
     // PriceLadder::Snapshot snap_before;  // Will compute if needed after matching
 
     std::vector<Order*> renewals; // iceberg tranches to re-insert after each match cycle
 
-    auto reclaim = [&](Order* filled) {
+    auto reclaim = [&, storage_base](Order* filled) {  // Capture storage_base
         // Fast path: skip hash lookup for non-iceberg orders
         if (!filled->is_iceberg) {
             pool_.deallocate(filled);
@@ -321,13 +322,11 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
                 Order* r = pool_.allocate();
                 if (r) {
                     *r            = *filled;
-                    // Encode order ID as: (generation << 16) | slot to prevent collisions
-                    uint32_t slot = next_slot_.fetch_add(1, std::memory_order_relaxed) % POOL_SIZE;
-                    if (slot == 0 && next_slot_.load(std::memory_order_relaxed) > 1) {
-                        generation_.fetch_add(1, std::memory_order_relaxed);
-                    }
-                    uint32_t gen = generation_.load(std::memory_order_relaxed);
-                    r->id         = (static_cast<uint64_t>(gen) << 16) | slot;
+                    // ID uses actual pool index (not modulo) to avoid collisions
+                    // Format: (generation << 16) | actual_pool_index
+                    uint32_t actual_idx = static_cast<uint32_t>(r - storage_base);  // Index from pointer arithmetic
+                    uint32_t gen = generation_.load(std::memory_order_acquire);  // Read generation safely
+                    r->id         = (static_cast<uint64_t>(gen) << 16) | actual_idx;
                     r->remaining  = tranche;
                     r->quantity   = tranche;
                     r->status     = OrderStatus::NEW;
@@ -354,7 +353,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
 
     case OrderType::LIMIT:
         book.insert(order);
-        trades = book.match(reclaim);
+        trades = book.match(order, reclaim);
         break;
 
     case OrderType::MARKET: {
@@ -376,7 +375,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
 
     case OrderType::IOC:
         book.insert(order);
-        trades = book.match(reclaim);
+        trades = book.match(order, reclaim);
         if (order->remaining > 0) book.cancel(order->id, reclaim);
         break;
 
@@ -388,7 +387,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
             return {};
         }
         book.insert(order);
-        trades = book.match(reclaim);
+        trades = book.match(order, reclaim);
         break;
 
     case OrderType::POST_ONLY:
@@ -408,7 +407,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
                 order->quantity - order->remaining // hidden = total - first tranche
             };
         book.insert(order);
-        trades = book.match(reclaim);
+        trades = book.match(order, reclaim);
         break;
     }
 
@@ -418,7 +417,7 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
         std::vector<Order*> batch;
         std::swap(batch, renewals);
         for (Order* r : batch) book.insert(r);
-        auto more = book.match(reclaim);
+        auto more = book.match(order, reclaim);  // Pass original aggressive order
         trades.insert(trades.end(), more.begin(), more.end());
     }
 

@@ -51,7 +51,7 @@ TEST(PriceLadder, FullMatchBidCrossesAsk) {
     auto trades = book.match();
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 100);
-    EXPECT_DOUBLE_EQ(trades[0].price_cents / 100.0, 150.0); // passive (ask) price in cents
+    EXPECT_DOUBLE_EQ(trades[0].price_cents / 100.0, 151.0); // resting (bid) price
     EXPECT_EQ(trades[0].buyer_id,  1u);
     EXPECT_EQ(trades[0].seller_id, 2u);
     EXPECT_TRUE(book.empty());

@@ -58,7 +58,7 @@ struct PerfStats {
 
 class MatchingPerformanceTest : public ::testing::Test {
 protected:
-    static constexpr std::size_t POOL_SIZE = 65536;
+    static constexpr std::size_t POOL_SIZE = 65535;
     MemoryPoolVersioned<Order, POOL_SIZE> pool_;
     PriceLadder book_{0.0, 500.0, 0.01, POOL_SIZE};
     std::vector<Order*> all_orders_;

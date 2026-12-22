@@ -33,7 +33,7 @@ static const uint64_t STEADY_CLOCK_OVERHEAD_NS = measure_steady_overhead();
 
 class CancelPerformanceTest : public ::testing::Test {
 protected:
-    static constexpr std::size_t POOL_SIZE = 65536;
+    static constexpr std::size_t POOL_SIZE = 65535;
     MemoryPoolVersioned<Order, POOL_SIZE> pool_;
     PriceLadder book_{0.0, 500.0, 0.01, POOL_SIZE};
     std::vector<Order*> orders_;

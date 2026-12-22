@@ -57,7 +57,7 @@ struct EngineStats {
 template<typename PoolT, typename QueueT>
 class MatchingEngineBase {
 public:
-    static constexpr std::size_t POOL_SIZE  = 1 << 16; // 65 536 pre-allocated orders
+    static constexpr std::size_t POOL_SIZE  = (1 << 16) - 1; // 65535 pre-allocated orders (must be < 65536 for 16-bit indexing)
     static constexpr std::size_t QUEUE_SIZE = 1 << 12; // 4 096 slots
 
     MatchingEngineBase() = default;
@@ -100,7 +100,8 @@ private:
     QueueT                         queue_;
     LatencyTracker                 latency_;
     EngineStats                    stats_;
-    std::atomic<uint64_t>          next_id_{1};
+    std::atomic<uint32_t>          next_slot_{0};      // Slot counter (0..POOL_SIZE-1)
+    std::atomic<uint32_t>          generation_{0};     // Incremented when slot counter wraps
     std::atomic<uint64_t>          processed_{0};
     double                         cpu_ghz_ = -1.0; // calibrated lazily
 
@@ -222,7 +223,14 @@ Order* MatchingEngineBase<P,Q>::submit(uint64_t trader_id, const char* symbol,
     Order* o = pool_.allocate();
     if (!o) return nullptr;
 
-    o->id           = next_id_.fetch_add(1, std::memory_order_relaxed);
+    // Encode order ID as: (generation << 16) | slot to prevent collisions
+    uint32_t slot = next_slot_.fetch_add(1, std::memory_order_relaxed) % POOL_SIZE;
+    if (slot == 0 && next_slot_.load(std::memory_order_relaxed) > 1) {
+        generation_.fetch_add(1, std::memory_order_relaxed);
+    }
+    uint32_t gen = generation_.load(std::memory_order_relaxed);
+    o->id           = (static_cast<uint64_t>(gen) << 16) | slot;
+
     o->trader_id    = trader_id;
     o->price_cents  = static_cast<int32_t>(std::round(price * 100.0));  // Convert double price to cents
     o->quantity     = quantity;
@@ -305,7 +313,13 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
                 Order* r = pool_.allocate();
                 if (r) {
                     *r            = *filled;
-                    r->id         = next_id_.fetch_add(1, std::memory_order_relaxed);
+                    // Encode order ID as: (generation << 16) | slot to prevent collisions
+                    uint32_t slot = next_slot_.fetch_add(1, std::memory_order_relaxed) % POOL_SIZE;
+                    if (slot == 0 && next_slot_.load(std::memory_order_relaxed) > 1) {
+                        generation_.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    uint32_t gen = generation_.load(std::memory_order_relaxed);
+                    r->id         = (static_cast<uint64_t>(gen) << 16) | slot;
                     r->remaining  = tranche;
                     r->quantity   = tranche;
                     r->status     = OrderStatus::NEW;
@@ -411,13 +425,13 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
 
 // Lock-free engine (default) — Versioned pool + acquire/release SPSC queue.
 using MatchingEngine = MatchingEngineBase<
-    MemoryPoolVersioned<Order, 1 << 16>,
+    MemoryPoolVersioned<Order, (1 << 16) - 1>,
     SPSCQueue<Order*, 1 << 12>
 >;
 
 // Suppress re-instantiation in every TU that includes this header.
 // The definition lives in matching_engine.cpp.
 extern template class MatchingEngineBase<
-    MemoryPoolVersioned<Order, 1 << 16>,
+    MemoryPoolVersioned<Order, (1 << 16) - 1>,
     SPSCQueue<Order*, 1 << 12>
 >;

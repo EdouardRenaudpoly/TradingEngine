@@ -169,7 +169,7 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
         Order* ask = idx_to_order(ask_lvl.head);
 
         int32_t filled             = std::min(bid->remaining, ask->remaining);
-        int32_t exec_price_cents   = idxToPrice(best_ask_idx_);
+        int32_t exec_price_cents   = idxToPrice(best_bid_idx_);
 
         Trade t;
         t.buyer_id        = bid->trader_id;
@@ -191,6 +191,9 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
             order_level_[bid_slot] = -1;
             order_pool_idx_[bid_slot] = 0xFFFFFFFFu;
             bid_lvl.head = bid->next_in_level;
+            if (bid_lvl.head != 0xFFFFFFFFu) {
+                order_nodes_[bid_lvl.head].prev_in_queue = 0xFFFFFFFFu;
+            }
             if (bid_lvl.empty()) bid_lvl.tail = 0xFFFFFFFFu;
             if (bid_lvl.empty()) updateBestBid();
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
@@ -205,6 +208,9 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
             order_level_[ask_slot] = -1;
             order_pool_idx_[ask_slot] = 0xFFFFFFFFu;
             ask_lvl.head = ask->next_in_level;
+            if (ask_lvl.head != 0xFFFFFFFFu) {
+                order_nodes_[ask_lvl.head].prev_in_queue = 0xFFFFFFFFu;
+            }
             if (ask_lvl.empty()) ask_lvl.tail = 0xFFFFFFFFu;
             if (ask_lvl.empty()) updateBestAsk();
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
@@ -256,6 +262,9 @@ std::vector<Trade> PriceLadder::matchMarket(Order* order, F on_filled) {
             passive->status = OrderStatus::FILLED;
             order_level_[passive->id % order_cap_] = -1;
             passive_lvl->head = passive->next_in_level;
+            if (passive_lvl->head != 0xFFFFFFFFu) {
+                order_nodes_[passive_lvl->head].prev_in_queue = 0xFFFFFFFFu;
+            }
             if (passive_lvl->empty()) passive_lvl->tail = 0xFFFFFFFFu;
             if (is_buy) { if (passive_lvl->empty()) updateBestAsk(); }
             else         { if (passive_lvl->empty()) updateBestBid(); }

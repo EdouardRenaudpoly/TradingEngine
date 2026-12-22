@@ -20,11 +20,12 @@ public:
         uint32_t idx : 16;
 
         bool operator==(const TaggedPtr& other) const noexcept {
-            return *(uint32_t*)this == *(uint32_t*)&other;
+            return epoch == other.epoch && idx == other.idx;
         }
     };
 
     static constexpr uint32_t EMPTY = (1u << 16) - 1;
+    static_assert(Capacity < 65536, "Capacity must be less than 65536 to fit in 16-bit index");
 
     MemoryPoolVersioned() noexcept {
         // Initialize: storage[0]->storage[1]->...->storage[Cap-1]->EMPTY

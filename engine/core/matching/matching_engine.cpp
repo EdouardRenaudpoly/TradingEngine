@@ -19,4 +19,4 @@ void EngineStats::print() const {
 
 // Explicit instantiation — lock-free variant with versioned pool (ABA-safe).
 // The mutex variant is compiled separately in engine/bench/matching/matching_engine_mutex.cpp.
-template class MatchingEngineBase<MemoryPoolVersioned<Order, 1 << 16>, SPSCQueue<Order*, 1 << 12>>;
+template class MatchingEngineBase<MemoryPoolVersioned<Order, (1 << 16) - 1>, SPSCQueue<Order*, 1 << 12>>;

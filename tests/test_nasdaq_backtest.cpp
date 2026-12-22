@@ -109,7 +109,7 @@ std::vector<CSVOrder> load_csv(const std::string& path) {
 
 class NasdaqBacktestTest : public ::testing::Test {
 protected:
-    static constexpr std::size_t POOL_SIZE = 65536;
+    static constexpr std::size_t POOL_SIZE = 65535;
     MemoryPoolVersioned<Order, POOL_SIZE> pool_;
     std::map<std::string, PriceLadder> books_;
 

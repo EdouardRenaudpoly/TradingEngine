@@ -462,50 +462,60 @@ TEST_F(MatchingPerformanceTest, MatchingLatency_ControlledSingleMatch) {
 TEST_F(MatchingPerformanceTest, MatchingLatency_TrueLatency) {
     // Create book ONCE - measure match() without expensive initialization
     std::vector<uint64_t> match_times;
+    std::vector<uint64_t> successful_match_times;
 
-    // Add one BUY @ 150.0
-    submitOrder(1, 150.0, 1000, Side::BUY);
+    // Add one BUY @ 150.0 with large quantity
+    submitOrder(1, 150.0, 10000, Side::BUY);
 
-    // Add many SELLs that DON'T cross (measure empty match() performance)
-    std::cout << "\n=== match() with NO crossing (empty result) ===\n";
+    // ========== PART 1: Non-crossing orders (fast rejection path) ==========
+    std::cout << "\n=== Part 1: match() with NO crossing (empty result) ===\n";
     for (int i = 0; i < 100; ++i) {
-        submitOrder(10000 + i, 160.0, 100, Side::SELL);  // No cross
+        Order* sell_order = submitOrder(10000 + i, 160.0, 100, Side::SELL);  // No cross
+        ASSERT_NE(sell_order, nullptr) << "Failed to insert non-crossing SELL";
 
         auto t0 = std::chrono::steady_clock::now();
-        auto trades = book_.match();
+        auto trades = book_.match(sell_order);  // Pass aggressive order!
         auto t1 = std::chrono::steady_clock::now();
         uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
 
+        // Verify this was a no-match scenario
+        ASSERT_EQ(trades.size(), 0) << "Expected no trades for price 160.0 against 150.0 BUY";
+
         match_times.push_back(elapsed);
-        volatile size_t sz = trades.size();
-        (void)sz;
     }
 
     std::sort(match_times.begin(), match_times.end());
     uint64_t median = match_times[match_times.size() / 2];
     std::cout << "Median (corrected): " << (int64_t(median) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
     std::cout << "P99: " << (int64_t(match_times[match_times.size()*99/100]) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "Measurement: Fast rejection path (order at 160 vs BUY at 150)\n";
 
-    // Now add SELLs that DO cross
+    // ========== PART 2: Crossing orders (actual matching) ==========
     match_times.clear();
-    std::cout << "\n=== match() with actual crossing (1+ trades) ===\n";
+    std::cout << "\n=== Part 2: match() with actual crossing (1+ trades) ===\n";
     for (int i = 0; i < 100; ++i) {
-        submitOrder(20000 + i, 150.0, 10, Side::SELL);  // This crosses!
+        Order* sell_order = submitOrder(20000 + i, 150.0, 10, Side::SELL);  // This crosses!
+        ASSERT_NE(sell_order, nullptr) << "Failed to insert crossing SELL";
 
         auto t0 = std::chrono::steady_clock::now();
-        auto trades = book_.match();
+        auto trades = book_.match(sell_order);  // Pass aggressive order!
         auto t1 = std::chrono::steady_clock::now();
         uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
 
+        // CRITICAL: Verify that actual matching happened
+        ASSERT_GT(trades.size(), 0) << "Expected trades for SELL at 150 vs BUY at 150";
+        ASSERT_EQ(trades[0].price_cents, 15000) << "Trade should execute at BID price (150.0)";
+
         match_times.push_back(elapsed);
-        volatile size_t sz = trades.size();
-        (void)sz;
+        successful_match_times.push_back(elapsed);
     }
 
     std::sort(match_times.begin(), match_times.end());
     median = match_times[match_times.size() / 2];
     std::cout << "Median (corrected): " << (int64_t(median) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
     std::cout << "P99: " << (int64_t(match_times[match_times.size()*99/100]) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
-    std::cout << "\n*** This is the TRUE match() latency without book reinitialization ***\n";
+    std::cout << "Measurement: Full match() call with guaranteed trade execution\n";
+    std::cout << "\n*** VERIFIED: This is actual matching, not estimation ***\n";
+    std::cout << "All " << successful_match_times.size() << " iterations confirmed to execute trades\n";
 }
 

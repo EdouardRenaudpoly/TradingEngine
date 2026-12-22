@@ -52,9 +52,7 @@ bool PriceLadderMap::cancel(uint64_t order_id, F reclaim) {
                 } else {
                     lv.head = next_idx;
                 }
-                // Fix tail: if we removed the last node, find new tail by traversing
                 if (next_idx == 0xFFFFFFFFu) {
-                    // find new tail
                     uint32_t t_idx = lv.head;
                     lv.tail = 0xFFFFFFFFu;
                     while (t_idx != 0xFFFFFFFFu) { lv.tail = t_idx; t_idx = idx_to_order(t_idx)->next_in_level; }
@@ -190,6 +188,5 @@ PriceLadderMap::Snapshot PriceLadderMap::snapshot() const noexcept {
     return s;
 }
 
-// Explicit instantiations for template methods
 template std::vector<Trade> PriceLadderMap::match<std::nullptr_t>(std::nullptr_t);
 template std::vector<Trade> PriceLadderMap::matchMarket<std::nullptr_t>(Order*, std::nullptr_t);

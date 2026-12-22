@@ -6,10 +6,7 @@
 #include <type_traits>
 #include <unordered_map>
 
-// std::map-based order book — same public interface as PriceLadder.
-// Exists solely for the --benchmark-compare-book benchmark.
-// Each price level is a red-black tree node: O(log n) lookup, pointer-chased
-// traversal, heap-allocated nodes — the naive approach replaced by PriceLadder.
+// std::map order book, kept only as the baseline for --benchmark-compare-book.
 class PriceLadderMap {
 public:
     struct Snapshot {
@@ -54,11 +51,10 @@ private:
     uint32_t order_to_idx(Order* o) const noexcept { return static_cast<uint32_t>(o - order_storage_); }
     Order* idx_to_order(uint32_t idx) const noexcept { return &order_storage_[idx]; }
 
-    // bids: highest price first (descending), asks: lowest price first (ascending)
     std::map<double, Level, std::greater<double>> bids_;
     std::map<double, Level>                       asks_;
 
-    std::unordered_map<uint64_t, double> order_price_; // order_id → price for cancel
+    std::unordered_map<uint64_t, double> order_price_;
 
     void pushLevel(Level& lv, Order* o);
     Order* popLevel(Level& lv);

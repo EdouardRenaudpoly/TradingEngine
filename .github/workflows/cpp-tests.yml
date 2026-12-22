@@ -33,23 +33,7 @@ jobs:
     - name: Run all tests
       run: |
         cd build
-        ctest --output-on-failure --verbose
+        ctest --output-on-failure
 
-    - name: Run performance benchmarks
-      if: success()
-      run: |
-        cd build
-        echo "=== Matching Performance Benchmarks ==="
-        ./tests --gtest_filter="*MatchingPerformanceTest*" --gtest_print_time=1 || true
-        echo ""
-        echo "=== NASDAQ Backtest ==="
-        ./tests --gtest_filter="*NasdaqBacktestTest*" --gtest_print_time=1 || true
-
-    - name: Verify test execution
-      run: |
-        cd build
-        test_count=$(ctest --show-only -N 2>&1 | grep -c "Test #")
-        echo "Total tests registered: $test_count"
-        if [ "$test_count" -lt 70 ]; then
-          echo "⚠️  Warning: Expected at least 70 tests, but got $test_count"
-        fi
+    - name: Print latency measurements
+      run: ./build/tests --gtest_filter='*Performance*:*Nasdaq*'

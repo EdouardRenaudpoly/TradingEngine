@@ -8,13 +8,16 @@
 class PriceLadder {
 public:
     struct Snapshot {
-        int32_t best_bid_cents = 0;  // Price in cents
-        int32_t best_ask_cents = 0;  // Price in cents
+        int32_t best_bid_cents = 0;
+        int32_t best_ask_cents = 0;
         int32_t bid_depth      = 0;
         int32_t ask_depth      = 0;
 
         int32_t spread_cents()  const noexcept { return best_ask_cents - best_bid_cents; }
-        int32_t mid_cents()     const noexcept { return (best_bid_cents + best_ask_cents) / 2; }
+        // 0 when either side is empty: there is no mid price.
+        int32_t mid_cents() const noexcept {
+            return bid_depth > 0 && ask_depth > 0 ? (best_bid_cents + best_ask_cents) / 2 : 0;
+        }
 
         float imbalance() const noexcept {
             int32_t total = bid_depth + ask_depth;
@@ -24,24 +27,26 @@ public:
         }
     };
 
-    // max_orders must equal the memory pool capacity: order_id % max_orders is
-    // collision-free because the pool recycles a slot only after its order is done.
+    // max_orders must match the pool capacity, and the low 16 bits of an order id
+    // must be its pool index: per-order state is stored in arrays indexed by them.
     explicit PriceLadder(double      min_price  = 0.0,
                          double      max_price  = 500.0,
                          double      tick_size  = 0.01,
                          std::size_t max_orders = 65536);
 
     bool insert(Order* order);
+    bool inRange(int32_t price_cents) const noexcept {
+        return price_cents >= min_price_cents_ &&
+               price_cents <= idxToPrice(num_levels_ - 1);
+    }
 
-    // F = std::nullptr_t (default): callback path is eliminated at compile time.
-    // Avoids std::function heap allocation and virtual dispatch on the hot path.
     template<typename F = std::nullptr_t>
     bool cancel(uint64_t order_id, F on_removed = nullptr);
 
     template<typename F = std::nullptr_t>
     std::vector<Trade> match(Order* aggressive_order = nullptr, F on_filled = nullptr);
 
-    // Overload for renewal loop: takes Side by value (order pointer may be deallocated)
+    // Takes the side by value for callers whose aggressive order may already be freed.
     template<typename F = std::nullptr_t>
     std::vector<Trade> matchWithSide(Side aggressive_side, F on_filled = nullptr);
 
@@ -71,31 +76,25 @@ private:
     std::vector<Level> bids_;
     std::vector<Level> asks_;
 
-    // Bitmap for fast best-bid/ask search: O(log n) instead of O(n) linear scan
-    // Each bit represents one price level. Used by updateBestBid/updateBestAsk.
-    std::vector<uint64_t> bid_bitmap_;  // Bitmap of non-empty bid levels
-    std::vector<uint64_t> ask_bitmap_;  // Bitmap of non-empty ask levels
+    // One bit per price level, used to skip empty 64-level blocks.
+    std::vector<uint64_t> bid_bitmap_;
+    std::vector<uint64_t> ask_bitmap_;
 
-    // Flat array replacing unordered_map: direct index instead of hash lookup per fill.
-    // Sentinel -1 means slot is unused. Safe modular indexing: see constructor note.
-    std::vector<int32_t> order_level_;     // Maps order_id % order_cap_ -> price_level_idx
-    std::vector<uint32_t> order_pool_idx_; // Maps order_id % order_cap_ -> pool_index (for O(1) cancel)
+    std::vector<int32_t> order_level_;
+    std::vector<uint32_t> order_pool_idx_;
     std::size_t          order_cap_;
 
-    // OrderNode for O(1) cancel: stores prev/next indices in queue
     std::vector<OrderNode> order_nodes_;
 
-    // Pool storage pointer for index-based FIFO traversal
     Order* order_storage_ = nullptr;
 
-    int32_t min_price_cents_ = 0;  // Min price in cents
-    int32_t tick_cents_      = 0;  // Tick size in cents
-    double  inv_tick_cents_  = 0.0;// Precomputed 1 / tick_cents_
+    int32_t min_price_cents_ = 0;
+    int32_t tick_cents_      = 0;
+    double  inv_tick_cents_  = 0.0;
     int32_t num_levels_      = 0;
     int32_t best_bid_idx_    = -1;
     int32_t best_ask_idx_    = 0;
 
-    // Helper functions for index-based operations
     uint32_t order_to_idx(Order* o) const noexcept {
         return static_cast<uint32_t>(o - order_storage_);
     }
@@ -108,7 +107,6 @@ private:
     void    updateBestBid()                noexcept;
     void    updateBestAsk()                noexcept;
 
-    // Bitmap manipulation helpers (inline for template use)
     void setLevelBitmap(std::vector<uint64_t>& bitmap, int32_t idx) const noexcept {
         if (idx >= 0) bitmap[idx / 64] |= (1ULL << (idx % 64));
     }
@@ -117,13 +115,9 @@ private:
     }
 };
 
-// ── Template implementations ───────────────────────────────────────────────────
-
 template<typename F>
 bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
-    // ID format: (generation << 16) | actual_pool_idx
-    // Extract pool index (lower 16 bits) for direct lookup
-    uint32_t order_slot = order_id & 0xFFFF;  // Extract lower 16 bits for indexing
+    uint32_t order_slot = order_id & 0xFFFF;
     if (order_slot >= order_cap_) return false;
 
     int32_t& slot = order_level_[order_slot];
@@ -133,7 +127,7 @@ bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
     if (order_idx == 0xFFFFFFFFu) return false;
 
     Order* order = idx_to_order(order_idx);
-    if (order->id != order_id) return false;  // Safety check: verify generation matches
+    if (order->id != order_id) return false;
 
     int32_t price_idx = slot;
     slot = -1;
@@ -142,12 +136,10 @@ bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
     Level& level = (order->side == Side::BUY) ? bids_[price_idx] : asks_[price_idx];
     Side   side  = order->side;
 
-    // O(1) unlink using OrderNode
     OrderNode& node = order_nodes_[order_idx];
     uint32_t prev_idx = node.prev_in_queue;
     uint32_t next_idx = node.next_in_queue;
 
-    // Unlink from queue
     if (prev_idx != 0xFFFFFFFFu) {
         idx_to_order(prev_idx)->next_in_level = next_idx;
         order_nodes_[prev_idx].next_in_queue = next_idx;
@@ -183,8 +175,6 @@ std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
     while (best_bid_idx_ >= 0 &&
            best_ask_idx_ < num_levels_ &&
            best_bid_idx_ >= best_ask_idx_) {
-
-
         Level& bid_lvl = bids_[best_bid_idx_];
         Level& ask_lvl = asks_[best_ask_idx_];
 
@@ -192,10 +182,9 @@ std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
         Order* ask = idx_to_order(ask_lvl.head);
 
         int32_t filled             = std::min(bid->remaining, ask->remaining);
-        // Execute at resting order price: if aggressive is BUY, use ASK price (resting order)
         int32_t exec_price_cents   = (aggressive_order && aggressive_order->side == Side::BUY)
-                                        ? idxToPrice(best_ask_idx_)   // Aggressive BUY matches resting ASK
-                                        : idxToPrice(best_bid_idx_);  // Aggressive SELL or unknown matches resting BID
+                                        ? idxToPrice(best_ask_idx_)
+                                        : idxToPrice(best_bid_idx_);
 
         Trade t;
         t.buyer_id        = bid->trader_id;
@@ -213,7 +202,7 @@ std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
 
         if (bid->remaining == 0) {
             bid->status = OrderStatus::FILLED;
-            uint32_t bid_slot = bid->id & 0xFFFF;  // Use lower 16 bits
+            uint32_t bid_slot = bid->id & 0xFFFF;
             order_level_[bid_slot] = -1;
             order_pool_idx_[bid_slot] = 0xFFFFFFFFu;
             bid_lvl.head = bid->next_in_level;
@@ -233,7 +222,7 @@ std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
 
         if (ask->remaining == 0) {
             ask->status = OrderStatus::FILLED;
-            uint32_t ask_slot = ask->id & 0xFFFF;  // Use lower 16 bits
+            uint32_t ask_slot = ask->id & 0xFFFF;
             order_level_[ask_slot] = -1;
             order_pool_idx_[ask_slot] = 0xFFFFFFFFu;
             ask_lvl.head = ask->next_in_level;
@@ -255,7 +244,6 @@ std::vector<Trade> PriceLadder::match(Order* aggressive_order, F on_filled) {
     return trades;
 }
 
-// Overload for renewal loop: takes Side by value instead of Order* (order may be deallocated)
 template<typename F>
 std::vector<Trade> PriceLadder::matchWithSide(Side aggressive_side, F on_filled) {
     std::vector<Trade> trades;
@@ -263,7 +251,6 @@ std::vector<Trade> PriceLadder::matchWithSide(Side aggressive_side, F on_filled)
     while (best_bid_idx_ >= 0 &&
            best_ask_idx_ < num_levels_ &&
            best_bid_idx_ >= best_ask_idx_) {
-
         Level& bid_lvl = bids_[best_bid_idx_];
         Level& ask_lvl = asks_[best_ask_idx_];
 
@@ -271,10 +258,9 @@ std::vector<Trade> PriceLadder::matchWithSide(Side aggressive_side, F on_filled)
         Order* ask = idx_to_order(ask_lvl.head);
 
         int32_t filled             = std::min(bid->remaining, ask->remaining);
-        // Execute at resting order price: if aggressive is BUY, use ASK price (resting order)
         int32_t exec_price_cents   = (aggressive_side == Side::BUY)
-                                        ? idxToPrice(best_ask_idx_)   // Aggressive BUY matches resting ASK
-                                        : idxToPrice(best_bid_idx_);  // Aggressive SELL matches resting BID
+                                        ? idxToPrice(best_ask_idx_)
+                                        : idxToPrice(best_bid_idx_);
 
         Trade t;
         t.buyer_id        = bid->trader_id;
@@ -292,7 +278,7 @@ std::vector<Trade> PriceLadder::matchWithSide(Side aggressive_side, F on_filled)
 
         if (bid->remaining == 0) {
             bid->status = OrderStatus::FILLED;
-            uint32_t bid_slot = bid->id & 0xFFFF;  // Use lower 16 bits
+            uint32_t bid_slot = bid->id & 0xFFFF;
             order_level_[bid_slot] = -1;
             order_pool_idx_[bid_slot] = 0xFFFFFFFFu;
             bid_lvl.head = bid->next_in_level;
@@ -312,7 +298,7 @@ std::vector<Trade> PriceLadder::matchWithSide(Side aggressive_side, F on_filled)
 
         if (ask->remaining == 0) {
             ask->status = OrderStatus::FILLED;
-            uint32_t ask_slot = ask->id & 0xFFFF;  // Use lower 16 bits
+            uint32_t ask_slot = ask->id & 0xFFFF;
             order_level_[ask_slot] = -1;
             order_pool_idx_[ask_slot] = 0xFFFFFFFFu;
             ask_lvl.head = ask->next_in_level;
@@ -371,7 +357,7 @@ std::vector<Trade> PriceLadder::matchMarket(Order* order, F on_filled) {
 
         if (passive->remaining == 0) {
             passive->status = OrderStatus::FILLED;
-            order_level_[passive->id & 0xFFFF] = -1;  // Use lower 16 bits
+            order_level_[passive->id & 0xFFFF] = -1;
             passive_lvl->head = passive->next_in_level;
             if (passive_lvl->head != 0xFFFFFFFFu) {
                 order_nodes_[passive_lvl->head].prev_in_queue = 0xFFFFFFFFu;

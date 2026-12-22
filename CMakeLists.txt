@@ -4,17 +4,15 @@ project(MatchingEngine CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Release flags: optimise + enable x86 intrinsics for RDTSC
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-O3 -march=native -g)
 endif()
 
-# RelWithDebInfo: good for profiling (keeps perf data)
 if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     add_compile_options(-O2 -march=native -g)
 endif()
 
-# Profile: for gprof profiling (simpler, no sudo needed)
+# gprof
 if(CMAKE_BUILD_TYPE STREQUAL "Profile")
     add_compile_options(-O3 -march=native -g -pg)
     add_link_options(-pg)
@@ -66,6 +64,7 @@ enable_testing()
 file(GLOB TEST_SOURCES tests/*.cpp)
 add_executable(tests ${TEST_SOURCES})
 target_link_libraries(tests PRIVATE engine_lib GTest::gtest_main)
+target_compile_definitions(tests PRIVATE DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 
 include(GoogleTest)
 gtest_discover_tests(tests)

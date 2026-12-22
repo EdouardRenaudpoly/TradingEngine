@@ -8,8 +8,6 @@
 #include <iomanip>
 #include <chrono>
 
-// __rdtsc() reads the CPU timestamp counter in ~1 cycle with no syscall.
-// Calibration converts cycles to nanoseconds once at startup.
 #if defined(__x86_64__) || defined(_M_X64)
 #  include <x86intrin.h>
 inline uint64_t rdtsc() noexcept { return __rdtsc(); }
@@ -25,18 +23,15 @@ inline double estimateCpuGhz() {
     using clock = std::chrono::steady_clock;
     auto t0 = clock::now();
     uint64_t c0 = rdtsc();
-    volatile uint64_t spin = 0;
     while (std::chrono::duration_cast<std::chrono::milliseconds>(
-               clock::now() - t0).count() < 10)
-        ++spin;
+               clock::now() - t0).count() < 10) {}
     uint64_t c1 = rdtsc();
     auto t1 = clock::now();
     double ns = static_cast<double>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-    return static_cast<double>(c1 - c0) / ns; // cycles/ns = GHz
+    return static_cast<double>(c1 - c0) / ns;
 }
 
-// Accumulates cycle counts and reports percentile latency.
 class LatencyTracker {
 public:
     void record(uint64_t cycles) { samples_.push_back(cycles); }

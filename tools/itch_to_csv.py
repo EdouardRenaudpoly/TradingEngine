@@ -6,7 +6,7 @@ Input: fixed-width ASCII ITCH v2 (e.g. S010303-v2.txt from emi.nasdaq.com/ITCH)
 Output: timestamp,symbol,price,quantity,side,trader_id
 
 A-message layout (42 chars, 0-indexed):
-  [0:8]  timestamp   nanoseconds from midnight
+  [0:8]  timestamp   milliseconds from midnight
   [8]    type        'A' = add order
   [9:18] order_ref   unique order ID (used as trader_id)
   [18]   side        'B' = BUY, 'S' = SELL
@@ -62,7 +62,7 @@ def convert(input_path: str, output_path: str,
 
 
 def main():
-    p = argparse.ArgumentParser(description="NASDAQ ITCH v2 → TradingSim CSV")
+    p = argparse.ArgumentParser(description="NASDAQ ITCH v2 -> TradingSim CSV")
     p.add_argument("input",           help="ITCH v2 text file (e.g. S010303-v2.txt)")
     p.add_argument("output",          help="Output CSV path")
     p.add_argument("--max",       type=int,   default=None,  help="Max orders to extract")
@@ -73,7 +73,7 @@ def main():
 
     symbol_filter = set(args.symbols) if args.symbols else None
     n = convert(args.input, args.output, args.max, symbol_filter, args.min_price, args.max_price)
-    print(f"Extracted {n:,} orders → {args.output}")
+    print(f"Extracted {n:,} orders -> {args.output}")
 
 
 if __name__ == "__main__":

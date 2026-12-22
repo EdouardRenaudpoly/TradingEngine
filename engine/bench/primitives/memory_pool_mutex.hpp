@@ -3,8 +3,6 @@
 #include <cstddef>
 #include <mutex>
 
-// Mutex-based pool — demonstrates the cost of a kernel mutex vs a CAS-based Treiber stack.
-// Uses index-based free-list (compatible with PoolAllocatable concept).
 template<typename T, std::size_t Capacity>
 class MutexPool {
 public:

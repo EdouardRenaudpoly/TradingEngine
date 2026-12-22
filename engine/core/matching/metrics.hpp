@@ -5,10 +5,10 @@
 
 struct TraderMetrics {
     double   pnl            = 0.0;
-    double   slippage       = 0.0; // sum of |exec_price - mid_at_fill| * qty
+    double   slippage       = 0.0;
     int32_t  trade_count    = 0;
     int32_t  volume         = 0;
-    double   vwap           = 0.0; // volume-weighted average execution price
+    double   vwap           = 0.0;
 };
 
 class Metrics {

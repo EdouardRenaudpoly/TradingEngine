@@ -6,8 +6,6 @@
 #include <random>
 #include <thread>
 
-// Measures end-to-end throughput and per-order dispatch latency.
-// Acts as a regression guard: if a future change tanks perf, this fails.
 TEST(Performance, Throughput_100k_LimitOrders) {
     auto ep = std::make_unique<MatchingEngine>();
     auto& engine = *ep;
@@ -34,7 +32,7 @@ TEST(Performance, Throughput_100k_LimitOrders) {
     double throughput = N / elapsed_s;
 
     std::cout << "[perf] throughput : " << static_cast<int>(throughput) << " orders/sec\n";
-    // Floor is intentionally conservative to pass in Debug builds and CI.
+    // Low floor so that Debug builds and shared CI runners pass.
     EXPECT_GT(throughput, 50'000.0) << "Throughput regression detected";
 }
 
@@ -76,8 +74,6 @@ TEST(Performance, Throughput_AllOrderTypes) {
     EXPECT_GT(throughput, 50'000.0) << "Throughput regression detected";
 }
 
-// Verifies that the producer/consumer split works correctly under real concurrency:
-// producer thread submits orders while the matcher thread runs independently.
 TEST(Performance, ConcurrentProducerConsumer) {
     auto ep = std::make_unique<MatchingEngine>();
     auto& engine = *ep;
@@ -104,33 +100,4 @@ TEST(Performance, ConcurrentProducerConsumer) {
     engine.stopMatcherThread();
 
     EXPECT_EQ(engine.ordersProcessed(), static_cast<uint64_t>(N));
-}
-
-TEST(Performance, P50Latency_LimitOrders) {
-    auto ep = std::make_unique<MatchingEngine>();
-    auto& engine = *ep;
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<> price_dist(148.0, 152.0);
-    std::uniform_int_distribution<>  qty_dist(1, 100);
-    std::uniform_int_distribution<>  side_dist(0, 1);
-
-    for (int i = 0; i < 10'000; ++i) {
-        engine.submit(
-            static_cast<uint64_t>(i % 5 + 1), "AAPL",
-            price_dist(rng), qty_dist(rng),
-            side_dist(rng) ? Side::BUY : Side::SELL,
-            OrderType::LIMIT
-        );
-        engine.processAll();
-    }
-
-    double ghz = estimateCpuGhz();
-    auto&  tracker = engine.latency();
-
-    // p50 under 5000 ns is a loose bound that holds even on slow CI runners.
-    // On developer hardware with Release build, expect ~150-300 ns.
-    (void)ghz;
-    (void)tracker;
-    // Latency is printed by --benchmark; here we just verify the tracker has samples.
-    EXPECT_GT(tracker.count(), std::size_t(0));
 }

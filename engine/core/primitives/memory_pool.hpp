@@ -4,13 +4,13 @@
 #include <concepts>
 #include <cstddef>
 
-// Concept: T must have a uint32_t next_free_idx member for pool free-list management
 template<typename T>
 concept PoolAllocatable = requires(T t) {
     { t.next_free_idx } -> std::convertible_to<uint32_t&>;
 };
 
-// Versioned pool: uses indices instead of pointers (prevents ABA)
+// Lock-free free list over a fixed array. The head is an {epoch, index} pair so that
+// a CAS fails if the slot was popped and pushed back in between (ABA).
 template<typename T, std::size_t Capacity>
     requires PoolAllocatable<T>
 class MemoryPoolVersioned {
@@ -28,7 +28,6 @@ public:
     static_assert(Capacity < 65536, "Capacity must be less than 65536 to fit in 16-bit index");
 
     MemoryPoolVersioned() noexcept {
-        // Initialize: storage[0]->storage[1]->...->storage[Cap-1]->EMPTY
         for (std::size_t i = 0; i + 1 < Capacity; ++i) {
             storage_[i].next_free_idx = i + 1;
         }
@@ -64,7 +63,6 @@ public:
                     std::memory_order_release,
                     std::memory_order_relaxed))
                 break;
-            // CAS failed: old is updated with current head_ value by compare_exchange_weak
         }
     }
 

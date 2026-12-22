@@ -25,7 +25,6 @@ static OrderType parseType(const std::string& s) {
 }
 
 Simulation::CsvRow Simulation::parseRow(const std::string& line, int line_num) {
-    // CSV: timestamp,symbol,price,quantity,side,trader_id[,type[,peak_size]]
     std::istringstream ss(line);
     std::string tok;
     std::vector<std::string> f;
@@ -56,7 +55,7 @@ std::vector<Simulation::CsvRow> Simulation::loadCSV(const std::string& csv_path)
 
     std::vector<CsvRow> rows;
     std::string line;
-    std::getline(f, line); // skip header
+    std::getline(f, line);
     int line_num = 1;
 
     while (std::getline(f, line)) {
@@ -77,7 +76,7 @@ void Simulation::replayCSV(const std::string& csv_path) {
         throw std::runtime_error("Cannot open: " + csv_path);
 
     std::string line;
-    std::getline(f, line); // skip header
+    std::getline(f, line);
     int line_num = 1;
 
     while (std::getline(f, line)) {
@@ -87,9 +86,13 @@ void Simulation::replayCSV(const std::string& csv_path) {
         try {
             CsvRow row = parseRow(line, line_num);
 
-            engine_.submit(row.trader_id, row.symbol,
-                           row.price, row.quantity,
-                           row.side, row.type, row.peak_size);
+            // The queue is drained after every order, so a refusal means the pool is full.
+            if (!engine_.submit(row.trader_id, row.symbol,
+                                row.price, row.quantity,
+                                row.side, row.type, row.peak_size)) {
+                ++dropped_;
+                continue;
+            }
 
             auto trades = engine_.processAll();
             for (const auto& t : trades) {
@@ -101,6 +104,10 @@ void Simulation::replayCSV(const std::string& csv_path) {
             std::cerr << "[warn] " << e.what() << "\n";
         }
     }
+
+    if (dropped_ > 0)
+        std::cerr << "[warn] " << dropped_ << " orders dropped: order pool full ("
+                  << MatchingEngine::POOL_SIZE << " resting orders)\n";
 }
 
 void Simulation::printMetrics() const {

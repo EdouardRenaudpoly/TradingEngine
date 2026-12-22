@@ -20,11 +20,11 @@ TEST(SPSCQueue, PopEmptyReturnsNullopt) {
 }
 
 TEST(SPSCQueue, FillThenDrain) {
-    SPSCQueue<int, 4> q; // capacity 4, usable 3 (ring buffer)
+    SPSCQueue<int, 4> q;
     EXPECT_TRUE(q.push(1));
     EXPECT_TRUE(q.push(2));
     EXPECT_TRUE(q.push(3));
-    EXPECT_FALSE(q.push(4)); // full
+    EXPECT_FALSE(q.push(4));
     EXPECT_EQ(*q.pop(), 1);
     EXPECT_EQ(*q.pop(), 2);
     EXPECT_EQ(*q.pop(), 3);
@@ -46,7 +46,7 @@ TEST(SPSCQueue, ProducerConsumerThread) {
 
     std::thread producer([&] {
         for (int i = 0; i < N; ++i) {
-            while (!q.push(i)) {} // spin on full
+            while (!q.push(i)) {}
         }
     });
 

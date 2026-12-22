@@ -4,9 +4,6 @@
 #include <mutex>
 #include <optional>
 
-// Mutex-based queue — identical interface to SPSCQueue<T,Capacity>.
-// Exists solely for the --benchmark-compare benchmark: demonstrates the cost
-// of a mutex-protected ring buffer vs the lock-free acquire/release version.
 template<typename T, std::size_t Capacity>
 class MutexQueue {
     static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of two");

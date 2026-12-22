@@ -11,7 +11,7 @@ TEST(MemoryPool, AllocateAndDeallocate) {
     EXPECT_NE(a, b);
 
     pool.deallocate(a);
-    Order* c = pool.allocate(); // should reuse a's slot
+    Order* c = pool.allocate();
     EXPECT_NE(c, nullptr);
 }
 
@@ -21,9 +21,9 @@ TEST(MemoryPool, ExhaustThenFail) {
     Order* b = pool.allocate();
     ASSERT_NE(a, nullptr);
     ASSERT_NE(b, nullptr);
-    EXPECT_EQ(pool.allocate(), nullptr); // exhausted
+    EXPECT_EQ(pool.allocate(), nullptr);
     pool.deallocate(a);
-    EXPECT_NE(pool.allocate(), nullptr); // one freed slot
+    EXPECT_NE(pool.allocate(), nullptr);
 }
 
 TEST(MemoryPool, AllSlotsDistinct) {
@@ -36,7 +36,6 @@ TEST(MemoryPool, AllSlotsDistinct) {
         ASSERT_NE(p, nullptr);
         ptrs.push_back(p);
     }
-    // All pointers must be unique
     std::sort(ptrs.begin(), ptrs.end());
     auto it = std::adjacent_find(ptrs.begin(), ptrs.end());
     EXPECT_EQ(it, ptrs.end());

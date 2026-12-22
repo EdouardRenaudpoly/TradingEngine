@@ -16,13 +16,13 @@ static Trade makeTrade(uint64_t buyer, uint64_t seller, double price,
 TEST(Metrics, BuyerPnLIsNegative) {
     Metrics m;
     m.record(makeTrade(1, 2, 150.0, 10));
-    EXPECT_DOUBLE_EQ(m.get(1).pnl, -150000.0);  // pnl in cents: -15000 * 10
+    EXPECT_DOUBLE_EQ(m.get(1).pnl, -150000.0);
 }
 
 TEST(Metrics, SellerPnLIsPositive) {
     Metrics m;
     m.record(makeTrade(1, 2, 150.0, 10));
-    EXPECT_DOUBLE_EQ(m.get(2).pnl, 150000.0);  // pnl in cents
+    EXPECT_DOUBLE_EQ(m.get(2).pnl, 150000.0);
 }
 
 TEST(Metrics, PnLSumsToZero) {
@@ -43,15 +43,14 @@ TEST(Metrics, TradeCountAndVolume) {
 
 TEST(Metrics, SlippageWithMidPrice) {
     Metrics m;
-    // Exec at 151, mid at 150 → slippage = |151-150| * 10 = 10 dollars = 1000 cents
     m.record(makeTrade(1, 2, 151.0, 10, 150.0));
     EXPECT_NEAR(m.get(1).slippage / 100.0, 10.0, 1e-9);
-    EXPECT_NEAR(m.get(2).slippage / 100.0, 10.0, 1e-9); // same for seller
+    EXPECT_NEAR(m.get(2).slippage / 100.0, 10.0, 1e-9);
 }
 
 TEST(Metrics, SlippageZeroWhenAtMid) {
     Metrics m;
-    m.record(makeTrade(1, 2, 150.0, 10, 150.0)); // exec == mid
+    m.record(makeTrade(1, 2, 150.0, 10, 150.0));
     EXPECT_NEAR(m.get(1).slippage, 0.0, 1e-9);
 }
 
@@ -63,14 +62,13 @@ TEST(Metrics, VWAP_SingleTrade) {
 
 TEST(Metrics, VWAP_WeightedAverage) {
     Metrics m;
-    m.record(makeTrade(1, 2, 100.0, 100)); // 10000 * 100 = 1000000 cents
-    m.record(makeTrade(1, 2, 200.0, 100)); // 20000 * 100 = 2000000 cents
-    // VWAP = (1000000 + 2000000) / 200 = 15000 cents = 150 dollars
+    m.record(makeTrade(1, 2, 100.0, 100));
+    m.record(makeTrade(1, 2, 200.0, 100));
     EXPECT_DOUBLE_EQ(m.get(1).vwap / 100.0, 150.0);
 }
 
 TEST(Metrics, UnknownTraderReturnsZero) {
     Metrics m;
     EXPECT_EQ(m.get(999).trade_count, 0);
-    EXPECT_DOUBLE_EQ(m.get(999).pnl, 0.0);  // pnl in cents
+    EXPECT_DOUBLE_EQ(m.get(999).pnl, 0.0);
 }

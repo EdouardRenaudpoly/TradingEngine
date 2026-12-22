@@ -48,3 +48,6 @@ data/nasdaq_20030103.csv
 # OS
 .DS_Store
 Thumbs.db
+
+# CTest output
+Testing/

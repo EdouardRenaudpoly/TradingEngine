@@ -12,7 +12,6 @@ void Metrics::record(const Trade& trade) {
         m.trade_count++;
         m.volume += trade.quantity;
 
-        // All prices in cents, so pnl and vwap are also in cents
         if (is_buyer)
             m.pnl -= trade.price_cents * trade.quantity;
         else

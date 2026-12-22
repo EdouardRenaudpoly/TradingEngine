@@ -4,16 +4,12 @@
 #include <string>
 #include <vector>
 
-// Writes trades and per-trader metrics to a SQLite database.
-// When compiled without HAVE_SQLITE3 all methods are no-ops that throw on construct.
-
 #ifdef HAVE_SQLITE3
 #  include "third_party/sqlite/sqlite3.h"
 #endif
 
 class TradeStore {
 public:
-    // Opens (or creates) the database at `path`. Throws std::runtime_error on failure.
     explicit TradeStore(const std::string& path);
     ~TradeStore();
 

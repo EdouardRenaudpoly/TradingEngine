@@ -5,8 +5,6 @@
 #include <cstring>
 #include <cstdio>
 
-// ── helpers ────────────────────────────────────────────────────────────────────
-
 static Trade makeTrade(uint64_t buyer, uint64_t seller, const char* sym,
                         double price, int32_t qty,
                         double mid = 0.0, float imb = 0.0f) {
@@ -23,8 +21,6 @@ static Trade makeTrade(uint64_t buyer, uint64_t seller, const char* sym,
     return t;
 }
 
-// ── tests ──────────────────────────────────────────────────────────────────────
-
 #ifdef HAVE_SQLITE3
 #include "third_party/sqlite/sqlite3.h"
 
@@ -36,7 +32,6 @@ protected:
     void TearDown() override { std::remove(DB); }
 };
 
-// Opens a second read-only connection to DB and returns the int64 result of sql.
 static int64_t queryInt(const char* sql) {
     sqlite3* db = nullptr;
     sqlite3_open_v2(DB, &db, SQLITE_OPEN_READONLY, nullptr);
@@ -89,7 +84,6 @@ TEST_F(TradeStoreTest, InsertTrades_FieldValuesAreCorrect) {
 }
 
 TEST_F(TradeStoreTest, InsertMetrics_RowCountMatchesDistinctTraders) {
-    // Trades involve traders 1, 2, and 3.
     Metrics m;
     m.record(makeTrade(1, 2, "AAPL", 150.0, 100, 149.0));
     m.record(makeTrade(3, 1, "AAPL", 200.0,  50, 199.0));
@@ -101,7 +95,6 @@ TEST_F(TradeStoreTest, InsertMetrics_RowCountMatchesDistinctTraders) {
 }
 
 TEST_F(TradeStoreTest, InsertMetrics_PnLIsCorrect) {
-    // Buyer pays, seller receives. Seller 2 should have pnl = +150*100 = +15000 dollars = +1500000 cents.
     Metrics m;
     m.record(makeTrade(1, 2, "AAPL", 150.0, 100));
     {
@@ -117,7 +110,7 @@ TEST_F(TradeStoreTest, InsertMetrics_PnLIsCorrect) {
         -1, &stmt, nullptr);
 
     ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-    EXPECT_NEAR(sqlite3_column_double(stmt, 0), 1500000.0, 1e-9);  // pnl in cents
+    EXPECT_NEAR(sqlite3_column_double(stmt, 0), 1500000.0, 1e-9);
     sqlite3_finalize(stmt);
     sqlite3_close(db);
 }
@@ -142,7 +135,7 @@ TEST(TradeStore, InvalidPath_Throws) {
     );
 }
 
-#else // !HAVE_SQLITE3 — TradeStore compiles to no-ops that throw on construct
+#else
 
 TEST(TradeStore, WithoutSQLite_ConstructThrows) {
     EXPECT_THROW(TradeStore("any.db"), std::runtime_error);

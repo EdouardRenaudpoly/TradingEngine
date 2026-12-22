@@ -3,7 +3,6 @@
 #include "engine/core/book/price_ladder.hpp"
 #include "engine/core/primitives/memory_pool.hpp"
 
-// Simple pool for tests - must match PriceLadder max_orders (default 65536)
 static constexpr std::size_t TEST_POOL_SIZE = 256;
 static MemoryPoolVersioned<Order, TEST_POOL_SIZE> pool;
 
@@ -36,7 +35,6 @@ TEST(PriceLadder, EmptyOnConstruct) {
 TEST(PriceLadder, NoMatchWhenSpreadPositive) {
     PriceLadder book(0.0, 500.0, 0.01, TEST_POOL_SIZE);
     book.setOrderStorage(pool.storage_base());
-    book.setOrderStorage(pool.storage_base());
     book.insert(makeOrder(1, 1, "AAPL", 149.0, 100, Side::BUY));
     book.insert(makeOrder(2, 2, "AAPL", 151.0, 100, Side::SELL));
     EXPECT_TRUE(book.match().empty());
@@ -51,7 +49,7 @@ TEST(PriceLadder, FullMatchBidCrossesAsk) {
     auto trades = book.match();
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 100);
-    EXPECT_DOUBLE_EQ(trades[0].price_cents / 100.0, 151.0); // resting (bid) price
+    EXPECT_DOUBLE_EQ(trades[0].price_cents / 100.0, 151.0);
     EXPECT_EQ(trades[0].buyer_id,  1u);
     EXPECT_EQ(trades[0].seller_id, 2u);
     EXPECT_TRUE(book.empty());
@@ -65,7 +63,6 @@ TEST(PriceLadder, PartialFill) {
     auto trades = book.match();
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 40);
-    // Bid still in book with 60 remaining
     auto s = book.snapshot();
     EXPECT_EQ(s.bid_depth, 60);
 }
@@ -73,7 +70,6 @@ TEST(PriceLadder, PartialFill) {
 TEST(PriceLadder, PriceTimePriority) {
     PriceLadder book(0.0, 500.0, 0.01, TEST_POOL_SIZE);
     book.setOrderStorage(pool.storage_base());
-    // Two bids at same price — first inserted should match first
     auto* b1 = makeOrder(1, 1, "AAPL", 150.0, 50, Side::BUY);
     auto* b2 = makeOrder(2, 2, "AAPL", 150.0, 50, Side::BUY);
     book.insert(b1);
@@ -81,7 +77,7 @@ TEST(PriceLadder, PriceTimePriority) {
     book.insert(makeOrder(3, 3, "AAPL", 150.0, 50, Side::SELL));
     auto trades = book.match();
     ASSERT_EQ(trades.size(), 1u);
-    EXPECT_EQ(trades[0].buyer_id, 1u); // b1 matched first
+    EXPECT_EQ(trades[0].buyer_id, 1u);
 }
 
 TEST(PriceLadder, CancelOrder) {
@@ -90,14 +86,13 @@ TEST(PriceLadder, CancelOrder) {
     book.insert(makeOrder(1, 1, "AAPL", 150.0, 100, Side::BUY));
     EXPECT_TRUE(book.cancel(1));
     EXPECT_TRUE(book.empty());
-    EXPECT_FALSE(book.cancel(99)); // non-existent
+    EXPECT_FALSE(book.cancel(99));
 }
 
 TEST(PriceLadder, FOK_RejectWhenInsufficientLiquidity) {
     PriceLadder book(0.0, 500.0, 0.01, TEST_POOL_SIZE);
     book.setOrderStorage(pool.storage_base());
     book.insert(makeOrder(1, 1, "AAPL", 150.0, 10, Side::SELL));
-    // FOK BUY for 100 units — only 10 available → should be rejected
     EXPECT_FALSE(book.canFill(Side::BUY, static_cast<int32_t>(150.0 * 100.0), 100));
 }
 
@@ -126,7 +121,6 @@ TEST(PriceLadder, MultipleTradesInOneMatch) {
     book.setOrderStorage(pool.storage_base());
     book.insert(makeOrder(1, 1, "AAPL", 150.0, 50, Side::SELL));
     book.insert(makeOrder(2, 2, "AAPL", 149.0, 50, Side::SELL));
-    // One large bid that crosses both levels
     book.insert(makeOrder(3, 3, "AAPL", 152.0, 100, Side::BUY));
     auto trades = book.match();
     EXPECT_EQ(trades.size(), 2u);

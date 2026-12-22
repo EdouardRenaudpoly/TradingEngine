@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "../engine/core/book/price_ladder.hpp"
 #include "../engine/core/primitives/memory_pool.hpp"
+#include "../engine/core/matching/matching_engine.hpp"
 #include <chrono>
 #include <vector>
 #include <random>
@@ -517,5 +518,55 @@ TEST_F(MatchingPerformanceTest, MatchingLatency_TrueLatency) {
     std::cout << "Measurement: Full match() call with guaranteed trade execution\n";
     std::cout << "\n*** VERIFIED: This is actual matching, not estimation ***\n";
     std::cout << "All " << successful_match_times.size() << " iterations confirmed to execute trades\n";
+}
+
+// End-to-end latency: submit → queue → insert → match → cleanup
+TEST_F(MatchingPerformanceTest, EndToEndLatency_FullPipeline) {
+    std::cout << "\n=== End-to-End Latency (Full Pipeline) ===\n";
+    std::cout << "Measures: submit() → processAll() → match() → reclaim()\n\n";
+
+    MatchingEngine engine;
+    std::vector<uint64_t> e2e_times;
+
+    // Setup: insert a resting BUY order
+    Order* resting_buy = engine.submit(1, "TEST", 150.0, 10000, Side::BUY);
+    ASSERT_NE(resting_buy, nullptr);
+    engine.processAll();  // Drain queue and match (no cross yet)
+
+    // Measure: submit aggressive SELL and process through full pipeline
+    std::cout << "Submitting 100 aggressive SELLs and processing end-to-end...\n";
+    for (int i = 0; i < 100; ++i) {
+        auto t0 = std::chrono::steady_clock::now();
+
+        Order* sell = engine.submit(2000 + i, "TEST", 150.0, 10, Side::SELL);
+        ASSERT_NE(sell, nullptr);
+
+        auto trades = engine.processAll();  // Full pipeline: drain, insert, match, cleanup
+
+        auto t1 = std::chrono::steady_clock::now();
+        uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+
+        ASSERT_GT(trades.size(), 0) << "Expected trades for iteration " << i;
+        ASSERT_EQ(trades[0].price_cents, 15000) << "Trade price mismatch";
+
+        e2e_times.push_back(elapsed);
+    }
+
+    std::sort(e2e_times.begin(), e2e_times.end());
+    uint64_t e2e_median = e2e_times[e2e_times.size() / 2];
+    uint64_t e2e_p99 = e2e_times[e2e_times.size() * 99 / 100];
+
+    std::cout << "\n=== End-to-End Results ===\n";
+    std::cout << "Median (corrected): " << (int64_t(e2e_median) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "P99 (corrected): " << (int64_t(e2e_p99) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "Mean (corrected): ";
+
+    uint64_t sum = 0;
+    for (auto x : e2e_times) sum += x;
+    std::cout << (int64_t(sum / e2e_times.size()) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+
+    std::cout << "\nComparison to match() only (135 ns median):\n";
+    std::cout << "  Pipeline overhead: "
+              << (int64_t(e2e_median) - int64_t(CLOCK_OVERHEAD_NS) - 135) << " ns\n";
 }
 

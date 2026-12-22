@@ -67,6 +67,11 @@ private:
     std::vector<Level> bids_;
     std::vector<Level> asks_;
 
+    // Bitmap for fast best-bid/ask search: O(log n) instead of O(n) linear scan
+    // Each bit represents one price level. Used by updateBestBid/updateBestAsk.
+    std::vector<uint64_t> bid_bitmap_;  // Bitmap of non-empty bid levels
+    std::vector<uint64_t> ask_bitmap_;  // Bitmap of non-empty ask levels
+
     // Flat array replacing unordered_map: direct index instead of hash lookup per fill.
     // Sentinel -1 means slot is unused. Safe modular indexing: see constructor note.
     std::vector<int32_t> order_level_;     // Maps order_id % order_cap_ -> price_level_idx
@@ -98,6 +103,14 @@ private:
     int32_t idxToPrice(int32_t idx)  const noexcept;
     void    updateBestBid()                noexcept;
     void    updateBestAsk()                noexcept;
+
+    // Bitmap manipulation helpers (inline for template use)
+    void setLevelBitmap(std::vector<uint64_t>& bitmap, int32_t idx) const noexcept {
+        if (idx >= 0) bitmap[idx / 64] |= (1ULL << (idx % 64));
+    }
+    void clearLevelBitmap(std::vector<uint64_t>& bitmap, int32_t idx) const noexcept {
+        if (idx >= 0) bitmap[idx / 64] &= ~(1ULL << (idx % 64));
+    }
 };
 
 // ── Template implementations ───────────────────────────────────────────────────
@@ -145,6 +158,7 @@ bool PriceLadder::cancel(uint64_t order_id, F on_removed) {
     order->next_in_level = 0xFFFFFFFFu;
 
     if (level.empty()) {
+        clearLevelBitmap((side == Side::BUY) ? bid_bitmap_ : ask_bitmap_, price_idx);
         if (side == Side::BUY) updateBestBid();
         else                   updateBestAsk();
     }
@@ -195,8 +209,11 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
             if (bid_lvl.head != 0xFFFFFFFFu) {
                 order_nodes_[bid_lvl.head].prev_in_queue = 0xFFFFFFFFu;
             }
-            if (bid_lvl.empty()) bid_lvl.tail = 0xFFFFFFFFu;
-            if (bid_lvl.empty()) updateBestBid();
+            if (bid_lvl.empty()) {
+                bid_lvl.tail = 0xFFFFFFFFu;
+                clearLevelBitmap(bid_bitmap_, best_bid_idx_);
+                updateBestBid();
+            }
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
                 on_filled(bid);
         } else {
@@ -212,8 +229,11 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
             if (ask_lvl.head != 0xFFFFFFFFu) {
                 order_nodes_[ask_lvl.head].prev_in_queue = 0xFFFFFFFFu;
             }
-            if (ask_lvl.empty()) ask_lvl.tail = 0xFFFFFFFFu;
-            if (ask_lvl.empty()) updateBestAsk();
+            if (ask_lvl.empty()) {
+                ask_lvl.tail = 0xFFFFFFFFu;
+                clearLevelBitmap(ask_bitmap_, best_ask_idx_);
+                updateBestAsk();
+            }
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
                 on_filled(ask);
         } else {
@@ -266,9 +286,16 @@ std::vector<Trade> PriceLadder::matchMarket(Order* order, F on_filled) {
             if (passive_lvl->head != 0xFFFFFFFFu) {
                 order_nodes_[passive_lvl->head].prev_in_queue = 0xFFFFFFFFu;
             }
-            if (passive_lvl->empty()) passive_lvl->tail = 0xFFFFFFFFu;
-            if (is_buy) { if (passive_lvl->empty()) updateBestAsk(); }
-            else         { if (passive_lvl->empty()) updateBestBid(); }
+            if (passive_lvl->empty()) {
+                passive_lvl->tail = 0xFFFFFFFFu;
+                if (is_buy) {
+                    clearLevelBitmap(ask_bitmap_, best_ask_idx_);
+                    updateBestAsk();
+                } else {
+                    clearLevelBitmap(bid_bitmap_, best_bid_idx_);
+                    updateBestBid();
+                }
+            }
             if constexpr (!std::is_null_pointer_v<std::decay_t<F>>)
                 on_filled(passive);
         } else {

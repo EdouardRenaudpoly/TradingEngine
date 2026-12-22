@@ -1,6 +1,7 @@
 #include "price_ladder.hpp"
 #include <cmath>
 #include <cstring>
+#include <bit>
 
 
 PriceLadder::PriceLadder(double min_price, double max_price, double tick_size,
@@ -17,6 +18,11 @@ PriceLadder::PriceLadder(double min_price, double max_price, double tick_size,
     order_level_.assign(max_orders, -1);
     order_pool_idx_.assign(max_orders, 0xFFFFFFFFu);
     order_nodes_.resize(max_orders);
+
+    // Initialize bitmaps: (num_levels_ + 63) / 64 uint64_t words needed
+    int32_t bitmap_words = (num_levels_ + 63) / 64;
+    bid_bitmap_.resize(bitmap_words, 0);
+    ask_bitmap_.resize(bitmap_words, 0);
 }
 
 int32_t PriceLadder::priceToIdx(int32_t price_cents) const noexcept {
@@ -27,14 +33,69 @@ int32_t PriceLadder::idxToPrice(int32_t idx) const noexcept {
     return min_price_cents_ + idx * tick_cents_;
 }
 
+// Inline helpers for bitmap manipulation
+void setLevelBitmap(std::vector<uint64_t>& bitmap, int32_t idx) noexcept {
+    if (idx >= 0) bitmap[idx / 64] |= (1ULL << (idx % 64));
+}
+
+void clearLevelBitmap(std::vector<uint64_t>& bitmap, int32_t idx) noexcept {
+    if (idx >= 0) bitmap[idx / 64] &= ~(1ULL << (idx % 64));
+}
+
 void PriceLadder::updateBestBid() noexcept {
-    while (best_bid_idx_ >= 0 && bids_[best_bid_idx_].empty()) [[unlikely]]
-        --best_bid_idx_;
+    // Bitmap-accelerated linear scan: skip entire 64-level blocks
+    while (best_bid_idx_ >= 0) {
+        int32_t word_idx = best_bid_idx_ / 64;
+        uint64_t word = bid_bitmap_[word_idx];
+
+        if (word != 0) {
+            // This block has at least one non-empty level
+            // Scan down from best_bid_idx_ to find it
+            for (int32_t i = best_bid_idx_; i >= word_idx * 64; --i) {
+                if (!bids_[i].empty()) {
+                    best_bid_idx_ = i;
+                    return;
+                }
+            }
+            // Block was emptied while we were checking, skip to previous block
+            best_bid_idx_ = (word_idx - 1) * 64 + 63;
+        } else {
+            // Entire block is empty, skip it
+            best_bid_idx_ = (word_idx - 1) * 64 + 63;
+        }
+    }
+    best_bid_idx_ = -1;
 }
 
 void PriceLadder::updateBestAsk() noexcept {
-    while (best_ask_idx_ < num_levels_ && asks_[best_ask_idx_].empty()) [[unlikely]]
-        ++best_ask_idx_;
+    // Bitmap-accelerated linear scan: skip entire 64-level blocks
+    while (best_ask_idx_ < num_levels_) {
+        int32_t word_idx = best_ask_idx_ / 64;
+        if (word_idx >= static_cast<int32_t>(ask_bitmap_.size())) {
+            best_ask_idx_ = num_levels_;
+            return;
+        }
+
+        uint64_t word = ask_bitmap_[word_idx];
+
+        if (word != 0) {
+            // This block has at least one non-empty level
+            // Scan up from best_ask_idx_ to find it
+            int32_t block_end = std::min(num_levels_, (word_idx + 1) * 64);
+            for (int32_t i = best_ask_idx_; i < block_end; ++i) {
+                if (!asks_[i].empty()) {
+                    best_ask_idx_ = i;
+                    return;
+                }
+            }
+            // Block was emptied while checking, skip to next block
+            best_ask_idx_ = (word_idx + 1) * 64;
+        } else {
+            // Entire block is empty, skip it
+            best_ask_idx_ = (word_idx + 1) * 64;
+        }
+    }
+    best_ask_idx_ = num_levels_;
 }
 
 bool PriceLadder::insert(Order* order) {
@@ -55,6 +116,8 @@ bool PriceLadder::insert(Order* order) {
 
     if (level.empty()) [[likely]] {
         level.head = order_idx;
+        // Mark level as non-empty in bitmap
+        setLevelBitmap((order->side == Side::BUY) ? bid_bitmap_ : ask_bitmap_, idx);
     } else {
         idx_to_order(level.tail)->next_in_level = order_idx;
         order_nodes_[level.tail].next_in_queue = order_idx;

@@ -407,3 +407,143 @@ TEST_F(MatchingPerformanceTest, MatchingOfficialMetrics) {
 
     EXPECT_GT(match_latencies.size(), size_t(0));
 }
+
+// ============================================================================
+// MATCHING: CONTROLLED SINGLE MATCH (Fresh book per test)
+// ============================================================================
+
+TEST_F(MatchingPerformanceTest, MatchingLatency_ControlledSingleMatch) {
+    // CRITICAL: This test measures ONLY actual matching, one per trial
+    // Fresh book state each time to ensure consistency
+
+    std::vector<uint64_t> match_latencies;
+
+    for (int trial = 0; trial < 100; ++trial) {
+        // Reset book to clean state
+        book_ = PriceLadder(0.0, 500.0, 0.01, POOL_SIZE);
+        book_.setOrderStorage(pool_.storage_base());
+
+        // Insert exactly 1 BUY @ 150.0
+        Order* buy_order = submitOrder(trial * 2, 150.0, 100, Side::BUY);
+        ASSERT_NE(buy_order, nullptr) << "Failed to submit BUY order";
+
+        // Insert exactly 1 SELL @ 150.0 (will cross)
+        Order* sell_order = submitOrder(trial * 2 + 1, 150.0, 100, Side::SELL);
+        ASSERT_NE(sell_order, nullptr) << "Failed to submit SELL order";
+
+        // Measure match() with guaranteed crossing trade
+        auto t0 = std::chrono::steady_clock::now();
+        auto trades = book_.match();
+        auto t1 = std::chrono::steady_clock::now();
+        uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+
+        // Verify we got exactly 1 trade
+        EXPECT_EQ(trades.size(), 1u) << "Trial " << trial << " should have exactly 1 trade";
+        EXPECT_EQ(trades[0].buyer_id, trial * 2);
+        EXPECT_EQ(trades[0].seller_id, trial * 2 + 1);
+
+        match_latencies.push_back(elapsed);
+    }
+
+    PerfStats stats("Matching (Controlled: 1 actual trade per call)");
+    stats.compute(match_latencies);
+    stats.print();
+
+    std::cout << "\n*** REAL SINGLE MATCH LATENCY ***\n";
+    std::cout << "Median (actual): " << (int64_t(stats.median_ns) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "This is the TRUE cost of matching ONE order pair\n";
+    std::cout << "Previous \"Official\" test was measuring mixed cases (many non-matches)\n";
+}
+
+// ============================================================================
+// MATCHING: NO BOOK REINITIALIZATION (TRUE latency)
+// ============================================================================
+
+TEST_F(MatchingPerformanceTest, MatchingLatency_TrueLatency) {
+    // Create book ONCE - measure match() without expensive initialization
+    std::vector<uint64_t> match_times;
+
+    // Add one BUY @ 150.0
+    submitOrder(1, 150.0, 1000, Side::BUY);
+
+    // Add many SELLs that DON'T cross (measure empty match() performance)
+    std::cout << "\n=== match() with NO crossing (empty result) ===\n";
+    for (int i = 0; i < 100; ++i) {
+        submitOrder(10000 + i, 160.0, 100, Side::SELL);  // No cross
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto trades = book_.match();
+        auto t1 = std::chrono::steady_clock::now();
+        uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+
+        match_times.push_back(elapsed);
+        volatile size_t sz = trades.size();
+        (void)sz;
+    }
+
+    std::sort(match_times.begin(), match_times.end());
+    uint64_t median = match_times[match_times.size() / 2];
+    std::cout << "Median (corrected): " << (int64_t(median) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "P99: " << (int64_t(match_times[match_times.size()*99/100]) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+
+    // Now add SELLs that DO cross
+    match_times.clear();
+    std::cout << "\n=== match() with actual crossing (1+ trades) ===\n";
+    for (int i = 0; i < 100; ++i) {
+        submitOrder(20000 + i, 150.0, 10, Side::SELL);  // This crosses!
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto trades = book_.match();
+        auto t1 = std::chrono::steady_clock::now();
+        uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+
+        match_times.push_back(elapsed);
+        volatile size_t sz = trades.size();
+        (void)sz;
+    }
+
+    std::sort(match_times.begin(), match_times.end());
+    median = match_times[match_times.size() / 2];
+    std::cout << "Median (corrected): " << (int64_t(median) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "P99: " << (int64_t(match_times[match_times.size()*99/100]) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "\n*** This is the TRUE match() latency without book reinitialization ***\n";
+}
+
+// ============================================================================
+// MATCHING: STREAM TEST (Realistic: steady stream of matches)
+// ============================================================================
+
+TEST_F(MatchingPerformanceTest, MatchingLatency_SteadyStream) {
+    // Build initial book once
+    for (int i = 0; i < 50; ++i) {
+        submitOrder(10000 + i, 150.0 - (i * 0.01), 100, Side::BUY);   // BUY @ 150.00, 149.99, ...
+        submitOrder(20000 + i, 150.0 + 1 + (i * 0.01), 100, Side::SELL);  // SELL @ 151.00, 151.01, ...
+    }
+
+    std::vector<uint64_t> match_latencies;
+
+    // Now add orders that will guaranteed match (stream of matching orders)
+    for (int i = 0; i < 100; ++i) {
+        // Add a sell that crosses into the BUY side
+        Order* sell = submitOrder(30000 + i, 149.95, 100, Side::SELL);
+        ASSERT_NE(sell, nullptr);
+
+        // Measure matching
+        auto t0 = std::chrono::steady_clock::now();
+        auto trades = book_.match();
+        auto t1 = std::chrono::steady_clock::now();
+        uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+
+        EXPECT_GE(trades.size(), 1u) << "Trial " << i << " should have at least 1 trade";
+        match_latencies.push_back(elapsed);
+    }
+
+    PerfStats stats("Matching (Stream: steady flow of crossing orders)");
+    stats.compute(match_latencies);
+    stats.print();
+
+    std::cout << "\n*** STREAM MATCHING (more realistic) ***\n";
+    std::cout << "Cost per match (median): " << (int64_t(stats.median_ns) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "P90: " << (int64_t(stats.p90_ns) - int64_t(CLOCK_OVERHEAD_NS)) << " ns\n";
+    std::cout << "Note: This includes matching one or more trades per call\n";
+}

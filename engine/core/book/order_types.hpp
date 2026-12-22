@@ -26,6 +26,7 @@ struct alignas(64) Order {
     Side        side         = Side::BUY;
     OrderType   type         = OrderType::LIMIT;
     OrderStatus status       = OrderStatus::NEW;
+    uint8_t     is_iceberg   = 0;      // Fast path: skip icebergs_.find() if false
     char        symbol[8]    = {};
 
     // Intrusive links:

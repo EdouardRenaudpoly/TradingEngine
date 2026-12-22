@@ -4,6 +4,9 @@
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
+#include <string>
+#include <cstring>
 
 static std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");

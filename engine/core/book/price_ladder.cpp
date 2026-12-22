@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstring>
 #include <bit>
+#include <algorithm>
 
 PriceLadder::PriceLadder(double min_price, double max_price, double tick_size,
                          std::size_t max_orders)

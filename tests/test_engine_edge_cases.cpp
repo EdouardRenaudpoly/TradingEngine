@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <vector>
+#include <string>
 #include "engine/core/io/simulation.hpp"
 
 namespace {

@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <random>
+#include <vector>
 #include "bench_utils.hpp"
 #include "book_fixture.hpp"
 #include "engine/core/matching/matching_engine.hpp"

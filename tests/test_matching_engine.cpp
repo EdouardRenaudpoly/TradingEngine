@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "engine/core/matching/matching_engine.hpp"
+#include <vector>
 
 static std::vector<Trade> submitAndProcess(MatchingEngine& e,
                                             uint64_t tid, const char* sym,

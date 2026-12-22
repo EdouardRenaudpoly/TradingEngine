@@ -12,6 +12,11 @@
 #include <chrono>
 #include <random>
 #include <thread>
+#include <algorithm>
+#include <vector>
+#include <memory>
+#include <cmath>
+#include <map>
 
 static void usage(const char* prog) {
     std::cerr

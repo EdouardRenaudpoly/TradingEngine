@@ -1,6 +1,9 @@
 #include "price_ladder_map.hpp"
 #include <cmath>
 #include <unordered_map>
+#include <algorithm>
+#include <vector>
+#include <cstring>
 
 PriceLadderMap::PriceLadderMap(double, double, double, std::size_t) {}
 

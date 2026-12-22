@@ -4,6 +4,7 @@
 #include "engine/core/matching/metrics.hpp"
 #include <cstring>
 #include <cstdio>
+#include <stdexcept>
 
 static Trade makeTrade(uint64_t buyer, uint64_t seller, const char* sym,
                         double price, int32_t qty,

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include <random>
+#include <algorithm>
+#include <vector>
 #include "bench_utils.hpp"
 #include "book_fixture.hpp"
 

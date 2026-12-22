@@ -13,6 +13,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <algorithm>
 
 struct EngineStats {
     uint64_t orders_submitted  = 0;

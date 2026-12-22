@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iomanip>
 #include <cmath>
+#include <string>
 
 const TraderMetrics Metrics::empty_{};
 

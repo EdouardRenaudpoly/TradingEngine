@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "engine/core/primitives/memory_pool.hpp"
 #include "engine/core/book/order_types.hpp"
+#include <algorithm>
+#include <vector>
 
 TEST(MemoryPool, AllocateAndDeallocate) {
     MemoryPoolVersioned<Order, 4> pool;

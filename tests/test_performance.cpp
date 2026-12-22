@@ -5,6 +5,7 @@
 #include <iostream>
 #include <random>
 #include <thread>
+#include <memory>
 
 TEST(Performance, Throughput_100k_LimitOrders) {
     auto ep = std::make_unique<MatchingEngine>();

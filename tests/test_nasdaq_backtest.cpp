@@ -4,6 +4,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
+#include <iostream>
 #include "bench_utils.hpp"
 #include "engine/core/io/simulation.hpp"
 

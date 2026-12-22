@@ -1,5 +1,7 @@
 #include "trade_store.hpp"
 #include <stdexcept>
+#include <vector>
+#include <string>
 
 #ifdef HAVE_SQLITE3
 

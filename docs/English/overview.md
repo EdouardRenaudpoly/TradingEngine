@@ -1,160 +1,78 @@
-# Project Overview
+# Overview
 
-## What this project is
-
-A price-time priority matching engine written in C++20. It simulates the core component of a stock exchange: receiving orders from traders, maintaining an order book per symbol, and matching buy orders against sell orders to produce trades.
-
-The engine is designed around the latency and throughput constraints of a high-frequency trading system. Every data structure and algorithm choice is motivated by performance at the nanosecond scale.
-
----
+TradingSim is a price-time priority matching engine: it receives orders, keeps one order book per symbol, and produces trades. It is a study project, not a production exchange core.
 
 ## Architecture
 
 ```
-CSV file / benchmark generator
-         │
-         ▼
-    Simulation (or main)
-         │  submit(order)
-         ▼
-   MatchingEngine
-         │
-    ┌────┴────┐
-    │         │
- SPSCQueue  MemoryPool
-    │         │
-    └────┬────┘
-         │  dispatchOrder(order)
-         ▼
-    PriceLadder (one per symbol)
-         │
-    ┌────┴────┐
-    │         │
-  bids[]   asks[]      ← flat arrays indexed by price
-    │
-    ▼
-  Trades → Metrics / TradeStore (SQLite)
+CSV file / generator
+        |  submit()                 producer thread
+        v
+   MemoryPool  ->  SPSCQueue
+                      |  processAll()   matcher thread
+                      v
+                 dispatchOrder()
+                      v
+             PriceLadder (one per symbol)
+                      v
+             trades -> stats, Metrics, TradeStore (SQLite)
 ```
 
-**MatchingEngine** is the orchestrator. It owns the memory pool, the SPSC queue, and a map of price ladders keyed by symbol. The producer calls `submit()` to push an order onto the queue. The consumer calls `processAll()` (or runs as a dedicated thread via `startMatcherThread()`) to drain the queue and dispatch each order to the correct book.
+- `MatchingEngine` owns the order pool, the queue, the books and the iceberg state.
+- `PriceLadder` is the book of one symbol: one array of price levels per side.
+- `MemoryPoolVersioned` preallocates 65,535 `Order` objects.
+- `SPSCQueue` is a ring buffer of 4,096 slots (4,095 usable).
 
-**PriceLadder** is the order book for one symbol. It holds two flat arrays `bids_[]` and `asks_[]` where each slot is a FIFO queue of orders at that price level. It implements the matching logic for all six order types.
+`submit()` takes an order from the pool, stamps it with the TSC and pushes it on the queue. `processAll()` pops each order, matches it according to its type, and records the dispatch latency.
 
-**MemoryPool** is a lock-free slab allocator. All `Order` objects live in a pre-allocated array. Allocation and deallocation are single CAS operations — no calls to `malloc`.
-
-**SPSCQueue** is a lock-free ring buffer. The producer writes into it and the consumer reads from it without any mutex.
-
----
-
-## Data flow for a single order
-
-1. Caller invokes `engine.submit(trader_id, "AAPL", 150.0, 100, BUY, LIMIT)`.
-2. `submit()` allocates an `Order` from the pool, fills its fields, records the RDTSC timestamp, and pushes it onto the SPSC queue.
-3. `processAll()` pops the order, records queue wait time (now_tsc − submit_tsc), and calls `dispatchOrder()`.
-4. `dispatchOrder()` looks up or creates the `PriceLadder` for "AAPL", takes a book snapshot (for slippage annotation), then routes to the correct matching path based on order type.
-5. The matching loop walks the opposite side of the book. For each resting order that crosses, a `Trade` is produced. Filled orders are returned to the pool via the `reclaim` callback.
-6. Trades are annotated with `mid_at_fill` and `book_imbalance` from the pre-match snapshot and forwarded to `Metrics` and optionally `TradeStore`.
-
----
+The engine runs either single-threaded (`submit()` then `processAll()`, used by `--replay` and most tests) or with a dedicated matcher thread (`startMatcherThread()`, used by the benchmarks).
 
 ## Order types
 
-| Type | Matching behavior |
+| Type | Behaviour |
 |---|---|
-| LIMIT | Inserted into the book at its price. Matches immediately if the other side crosses; remainder rests. |
-| MARKET | Sweeps the book at any price. Does not rest — any unfilled quantity is cancelled. |
-| IOC | Immediate-or-Cancel. Inserted and matched once; unfilled remainder is cancelled immediately. |
-| FOK | Fill-or-Kill. Before insertion, `canFill()` checks whether the full quantity is available. If not, the order is rejected without touching the book. |
-| POST_ONLY | Rejected if it would match immediately (it would become a taker). Guarantees the order rests as a maker. |
-| ICEBERG | Only `peak_size` units are visible in the book. After each fill of the visible tranche, a new tranche is inserted from the hidden quantity. Managed via the `icebergs_` map in `MatchingEngine`. |
+| LIMIT | Matches what crosses, rests the remainder. |
+| MARKET | Takes liquidity at any price, cancels the remainder. |
+| IOC | Matches up to its limit price, cancels the remainder. |
+| FOK | Rejected unless the visible quantity can fill it entirely. |
+| POST_ONLY | Rejected if it would match on arrival. |
+| ICEBERG | Shows `peak_size`; each new tranche joins the back of the queue at its price. |
 
----
+Book range is 0.00 to 500.00 with a tick of 0.01. Symbols are at most 7 characters.
 
-## Metrics produced
+## Input and output
 
-**Per-trade:**
-- `price`, `quantity`, `buyer_id`, `seller_id`, `symbol`
-- `mid_at_fill` — midpoint of best bid/ask at the moment of the match
-- `book_imbalance` — (bid_depth − ask_depth) / (bid_depth + ask_depth) at best level
+CSV columns: `timestamp,symbol,price,quantity,side,trader_id[,type[,peak_size]]`. `side` is `BUY` or `SELL`; `type` is one of the names above and defaults to `LIMIT`.
 
-**Per-trader (accumulated across all trades):**
-- `pnl` — realized profit/loss (sell proceeds − buy cost, from the perspective of each side)
-- `vwap` — volume-weighted average fill price
-- `slippage` — sum of |fill_price − mid_at_fill| × quantity
+- `--output <file>` writes per-trader metrics as CSV.
+- `--db <file>` writes a SQLite database with a `trades` table (`symbol`, `buyer_id`, `seller_id`, `price`, `quantity`, `timestamp_ns`, `mid_at_fill`, `book_imbalance`) and a `trader_metrics` table (`trader_id`, `pnl`, `volume`, `trade_count`, `vwap`, `slippage`).
 
-**Engine-wide:**
-- Throughput (orders/sec), fill rate, order-to-trade ratio
-- Latency distribution: mean, p50, p95, p99, p99.9, min, max (in nanoseconds, via RDTSC)
-- Average queue wait time (submission to dispatch)
+Units: `trades.price` and `trades.mid_at_fill` are in dollars. `pnl`, `vwap` and `slippage` are in cents. `pnl` is the net cash flow (sales minus purchases), not marked to market. `timestamp_ns` holds TSC cycles despite its name.
 
----
+`mid_at_fill` and `book_imbalance` describe the book as it was when the aggressive order arrived. `mid_at_fill` is 0 when one side was empty; such trades are left out of slippage. Orders priced outside the book range are rejected.
 
-## Persistence layer
+## Market data
 
-With `--db <file>`, all trades and per-trader metrics are written to a SQLite database. SQLite is bundled as a vendored amalgamation (`third_party/sqlite/sqlite3.c`) — no installation required.
+`data/nasdaq_sample.csv` holds the first 50,000 Add Order messages of the NASDAQ ITCH v2 file of 3 January 2003 for MSFT, CSCO, INTC, KLAC, DELL, GE, IBM and SUNW. Cancels and executions are not replayed, so the resulting book is not the historical one. The `trader_id` column holds the ITCH order reference number, so per-trader metrics carry no meaning on this data.
 
-The engine compiles and runs fully without SQLite. The `HAVE_SQLITE3` preprocessor flag gates all database code. If `third_party/sqlite/sqlite3.c` is absent at cmake time, the flag is not set and `TradeStore` compiles to no-ops.
+`tools/itch_to_csv.py` converts an ITCH v2 text file (`--help` lists the filters).
 
-Schema:
-```sql
-CREATE TABLE trades (
-    id INTEGER PRIMARY KEY,
-    symbol TEXT, buyer_id INTEGER, seller_id INTEGER,
-    price REAL, quantity INTEGER, timestamp_ns INTEGER,
-    mid_at_fill REAL, book_imbalance REAL
-);
-CREATE TABLE trader_metrics (
-    trader_id INTEGER PRIMARY KEY,
-    trades INTEGER, volume INTEGER,
-    pnl REAL, vwap REAL, slippage REAL
-);
-```
+## Known limitations
 
----
+- The pool caps the number of live orders at 65,535. Beyond it, `--replay` drops new orders and reports how many; `--replay-benchmark` and `--benchmark` stop with an error. A full NASDAQ day exceeds this limit.
+- `PriceLadder` supports cancellation, but `MatchingEngine` exposes no cancel or modify call.
+- Order ids are pool indices and are reused.
+- Emptying one side of a book triggers a scan of the price bitmap (see [performance](performance.md)).
+- A book is allocated on the first order of its symbol, on the matching thread.
+- No persistence of the book, no network gateway, no risk checks.
 
-## Real market data
-
-`data/nasdaq_sample.csv` contains 50 000 Add Order messages from the NASDAQ ITCH feed on January 3, 2003, covering MSFT, CSCO, INTC, KLAC, DELL, GE, IBM, and SUNW.
-
-`tools/itch_to_csv.py` converts a raw NASDAQ ITCH v2 text file into the engine's CSV format. ITCH is the wire protocol used by NASDAQ to publish its full order book feed to subscribers.
-
----
-
-## Threading model
-
-**Single-thread mode** (default, used in tests and `--replay`): the caller submits and calls `processAll()` in the same thread. The SPSC queue is used as a staging buffer but producer and consumer are the same thread.
-
-**Two-thread mode** (`startMatcherThread()`): a dedicated consumer thread runs `matcherLoop()` which calls `processAll()` continuously. The calling thread is the producer and only calls `submit()`. Used in `--benchmark` and `--replay-benchmark`. This is the configuration that exercises the lock-free design under real concurrency.
-
----
-
-## Project structure
+## Layout
 
 ```
-engine/
-  order_types.hpp        Order, Trade, Side, OrderType, OrderStatus
-  memory_pool.hpp        Lock-free slab allocator (Treiber stack)
-  spsc_queue.hpp         Single-producer single-consumer ring buffer
-  latency.hpp            RDTSC calibration + LatencyTracker
-  price_ladder.hpp/cpp   Array-indexed order book, matching logic
-  matching_engine.hpp/cpp  Orchestration, iceberg state, stats
-  metrics.hpp/cpp        Per-trader PnL, VWAP, slippage
-  simulation.hpp/cpp     CSV replay
-  trade_store.hpp/cpp    SQLite persistence (optional)
-tests/
-  test_matching_engine.cpp
-  test_price_ladder.cpp
-  test_spsc_queue.cpp
-  test_memory_pool.cpp
-  test_metrics.cpp
-  test_trade_store.cpp
-  test_performance.cpp
-tools/
-  itch_to_csv.py         NASDAQ ITCH v2 → CSV converter
-data/
-  nasdaq_sample.csv      50k real NASDAQ orders (Jan 3 2003)
-  sample_data.csv        Minimal synthetic sample
-docs/
-  overview.md            This file
-  internals.md           Deep dive on C++ and HFT design decisions
+engine/core/book/        order types, price ladder
+engine/core/matching/    matching engine, per-trader metrics
+engine/core/primitives/  memory pool, SPSC queue, TSC timing
+engine/core/io/          CSV replay, SQLite persistence
+engine/bench/            std::map book and mutex pool/queue, for comparisons only
+tests/                   unit tests and latency measurements
 ```

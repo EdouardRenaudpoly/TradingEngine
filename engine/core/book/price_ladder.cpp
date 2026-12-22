@@ -130,7 +130,7 @@ bool PriceLadder::insert(Order* order) {
     } else {
         if (idx < best_ask_idx_) best_ask_idx_ = idx;
     }
-    uint32_t order_slot = order->id % order_cap_;
+    uint32_t order_slot = order->id & 0xFFFF;  // Use lower 16 bits (actual pool index)
     order_level_[order_slot] = idx;
     order_pool_idx_[order_slot] = order_idx;  // Store pool index for O(1) cancel
     return true;

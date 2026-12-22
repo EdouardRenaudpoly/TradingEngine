@@ -223,13 +223,12 @@ Order* MatchingEngineBase<P,Q>::submit(uint64_t trader_id, const char* symbol,
     Order* o = pool_.allocate();
     if (!o) return nullptr;
 
-    // Encode order ID as: (generation << 16) | slot to prevent collisions
-    uint32_t slot = next_slot_.fetch_add(1, std::memory_order_relaxed) % POOL_SIZE;
-    if (slot == 0 && next_slot_.load(std::memory_order_relaxed) > 1) {
-        generation_.fetch_add(1, std::memory_order_relaxed);
-    }
-    uint32_t gen = generation_.load(std::memory_order_relaxed);
-    o->id           = (static_cast<uint64_t>(gen) << 16) | slot;
+    // Encode order ID as: (generation << 16) | actual_pool_index
+    // actual_pool_index = o - storage_base is unique among live orders, prevents collisions
+    Order* storage_base = pool_.storage_base();
+    uint32_t actual_idx = static_cast<uint32_t>(o - storage_base);
+    uint32_t gen = generation_.load(std::memory_order_acquire);
+    o->id           = (static_cast<uint64_t>(gen) << 16) | actual_idx;
 
     o->trader_id    = trader_id;
     o->price_cents  = static_cast<int32_t>(std::round(price * 100.0));  // Convert double price to cents
@@ -299,6 +298,7 @@ template<typename P, typename Q>
 std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
     PriceLadder& book = getOrCreateBook(order->symbol);
     Order* storage_base = pool_.storage_base();  // Get storage base for ID generation
+    Side aggressive_side = order->side;  // Capture side before order may be deallocated
 
     // Lazy snapshot: only compute if we have trades (88% non-matching orders skip this)
     // PriceLadder::Snapshot snap_before;  // Will compute if needed after matching
@@ -349,7 +349,11 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
 
     std::vector<Trade> trades;
 
-    switch (order->type) {
+    // Capture aggressive order side before it may be deallocated (before switch that may deallocate order)
+    {
+        Side aggressive_side = order->side;
+
+        switch (order->type) {
 
     case OrderType::LIMIT:
         book.insert(order);
@@ -411,15 +415,15 @@ std::vector<Trade> MatchingEngineBase<P,Q>::dispatchOrder(Order* order) {
         break;
     }
 
-    // Swap-loop: match(reclaim) can push new renewals while we iterate,
-    // so we snapshot the current batch before each pass to avoid UB.
-    while (!renewals.empty()) {
-        std::vector<Order*> batch;
-        std::swap(batch, renewals);
-        for (Order* r : batch) book.insert(r);
-        auto more = book.match(order, reclaim);  // Pass original aggressive order
-        trades.insert(trades.end(), more.begin(), more.end());
-    }
+        // Renewal loop: use captured aggressive_side, not original order pointer (may be deallocated)
+        while (!renewals.empty()) {
+            std::vector<Order*> batch;
+            std::swap(batch, renewals);
+            for (Order* r : batch) book.insert(r);
+            auto more = book.matchWithSide(aggressive_side, reclaim);
+            trades.insert(trades.end(), more.begin(), more.end());
+        }
+    }  // End of block containing aggressive_side
 
     // Lazy snapshot: only compute if we have trades (saves 100-200ns on non-matching orders)
     if (!trades.empty()) {

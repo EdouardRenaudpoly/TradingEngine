@@ -162,6 +162,7 @@ std::vector<Trade> PriceLadder::match(F on_filled) {
            best_ask_idx_ < num_levels_ &&
            best_bid_idx_ >= best_ask_idx_) {
 
+
         Level& bid_lvl = bids_[best_bid_idx_];
         Level& ask_lvl = asks_[best_ask_idx_];
 
